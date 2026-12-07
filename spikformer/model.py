@@ -1,3 +1,4 @@
+import math
 from typing import Any, Mapping, Optional, Sequence, Tuple, Union
 
 import torch
@@ -83,6 +84,86 @@ def build_spike_node(
         )
 
     raise ValueError(f"Unknown neuron type: {neuron_type}. Expected 'lif' or 'plif'.")
+
+
+class SurrogateSpike(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, membrane_over_threshold: torch.Tensor) -> torch.Tensor:
+        ctx.save_for_backward(membrane_over_threshold)
+        return (membrane_over_threshold > 0).to(membrane_over_threshold.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_output: torch.Tensor) -> Tuple[torch.Tensor]:
+        (membrane_over_threshold,) = ctx.saved_tensors
+        surrogate_grad = 1.0 / (1.0 + membrane_over_threshold.abs()).square()
+        return (grad_output * surrogate_grad,)
+
+
+def _inverse_softplus(value: float) -> float:
+    return value + math.log(-math.expm1(-value))
+
+
+class LearnableLeakyEventEncoder(nn.Module):
+    """Differentiable event integration with surrogate-gradient threshold spikes."""
+
+    def __init__(
+        self,
+        window_ms: float,
+        T: int,
+        tau_ms: float = 3.112,
+        event_weight: float = 0.8,
+        v_th: float = 1.0,
+    ):
+        super().__init__()
+        values = {
+            "window_ms": window_ms,
+            "tau_ms": tau_ms,
+            "event_weight": event_weight,
+            "v_th": v_th,
+        }
+        for name, value in values.items():
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be a positive finite number, got {value}")
+        if T <= 0:
+            raise ValueError(f"T must be a positive integer, got {T}")
+
+        self.num_bins = int(T)
+        self.delta_t_ms = float(window_ms) / int(T)
+        self.raw_tau_ms = nn.Parameter(torch.tensor(_inverse_softplus(tau_ms)))
+        self.raw_event_weight = nn.Parameter(torch.tensor(_inverse_softplus(event_weight)))
+        self.raw_v_th = nn.Parameter(torch.tensor(_inverse_softplus(v_th)))
+
+    @property
+    def tau_ms(self) -> torch.Tensor:
+        return F.softplus(self.raw_tau_ms)
+
+    @property
+    def event_weight(self) -> torch.Tensor:
+        return F.softplus(self.raw_event_weight)
+
+    @property
+    def v_th(self) -> torch.Tensor:
+        return F.softplus(self.raw_v_th)
+
+    def forward(self, event_counts: torch.Tensor) -> torch.Tensor:
+        if event_counts.ndim != 5:
+            raise ValueError(
+                f"Expected event counts as [B,T,C,H,W], got shape={tuple(event_counts.shape)}"
+            )
+        if event_counts.shape[1] != self.num_bins:
+            raise ValueError(
+                f"Expected {self.num_bins} time bins, got {event_counts.shape[1]}"
+            )
+
+        decay = torch.exp(-self.delta_t_ms / self.tau_ms)
+        membrane = torch.zeros_like(event_counts[:, 0])
+        spikes = []
+
+        for time_bin in range(event_counts.shape[1]):
+            membrane = decay * membrane + self.event_weight * event_counts[:, time_bin]
+            spikes.append(SurrogateSpike.apply(membrane - self.v_th))
+
+        return torch.stack(spikes, dim=1)
 
 
 class SpikingMLP(nn.Module):
@@ -499,8 +580,15 @@ class SpikformerYOLOXDetector(nn.Module):
         mlp_ratio: float = 4.0,
         drop_path_rate: float = 0.1,
         neuron_cfg=None,
+        event_encoder_cfg: Optional[Mapping[str, Any]] = None,
     ):
         super().__init__()
+
+        self.event_encoder = (
+            LearnableLeakyEventEncoder(**event_encoder_cfg)
+            if event_encoder_cfg is not None
+            else None
+        )
 
         self.backbone = MultiscaleSpikformerBackbone(
             in_channels=in_channels,
@@ -528,6 +616,9 @@ class SpikformerYOLOXDetector(nn.Module):
         )
 
     def forward(self, x: torch.Tensor, labels: torch.Tensor = None):
+        if self.event_encoder is not None:
+            x = self.event_encoder(x)
+
         feats = self.backbone(x)
         feats = self.neck(feats)
         outputs, losses = self.head(feats, labels=labels)

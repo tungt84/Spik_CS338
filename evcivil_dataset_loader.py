@@ -3,6 +3,8 @@ import torch
 
 from evcivil_dataset import EVCivilDetectionDataset
 from evcivil_dataset import EVCivilCumulativeDetectionDataset
+from evcivil_dataset import EVCivilCumulativeDetectionDatasetV2
+from evcivil_dataset import EVCivilRawEventDetectionDataset
 
 
 def xyxy_to_cxcywh(boxes: torch.Tensor) -> torch.Tensor:

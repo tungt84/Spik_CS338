@@ -22,6 +22,7 @@ from spikingjelly.clock_driven import functional
 import utils
 from evcivil_dataset_loader import EVCivilDetectionDataset, detection_collate_yolox_fn
 from evcivil_dataset import EVCivilCumulativeDetectionDataset 
+from evcivil_dataset import EVCivilRawEventDetectionDataset
 
 from model import SpikformerYOLOXDetector
 
@@ -91,6 +92,9 @@ def parse_args():
     parser.add_argument("--input-height", type=int, default=256)
     parser.add_argument("--input-width", type=int, default=256)
     parser.add_argument("--window-ms", type=float, default=30.0)
+    parser.add_argument("--event-tau-ms", type=float, default=3.112)
+    parser.add_argument("--event-weight", type=float, default=0.8)
+    parser.add_argument("--event-v-th", type=float, default=1.0)
 
     parser.add_argument("--num-classes", type=int, default=2)
     parser.add_argument("--lr", type=float, default=1e-4)
@@ -113,7 +117,7 @@ def parse_args():
         "--dataset",
         type=str,
         default="evcivil",
-        choices=["evcivil", "detrac"],
+        choices=["evcivil", "evcivil-lif", "evcivil-lif2", "detrac"],
     )
 
     parser.add_argument(
@@ -887,6 +891,28 @@ def main(args):
             max_sequences=args.max_val_sequences,
             verbose=True,
         )
+    elif args.dataset == "evcivil-lif2":
+        dataset_train = EVCivilRawEventDetectionDataset(
+            root=args.data_path,
+            split="train",
+            T=args.T,
+            input_size=image_size,
+            window_ms=args.window_ms,
+            max_samples=args.max_train_samples,
+            max_sequences=args.max_train_sequences,
+            verbose=True,
+        )
+
+        dataset_val = EVCivilRawEventDetectionDataset(
+            root=args.data_path,
+            split="val",
+            T=args.T,
+            input_size=image_size,
+            window_ms=args.window_ms,
+            max_samples=args.max_val_samples,
+            max_sequences=args.max_val_sequences,
+            verbose=True,
+        )
     elif args.dataset == "detrac":
         dataset_train = DETRACDetectionDataset(
             root=args.data_path,
@@ -942,6 +968,16 @@ def main(args):
 
     print("Neuron config:", neuron_cfg)
 
+    event_encoder_cfg = None
+    if args.dataset == "evcivil-lif2":
+        event_encoder_cfg = {
+            "window_ms": args.window_ms,
+            "T": args.T,
+            "tau_ms": args.event_tau_ms,
+            "event_weight": args.event_weight,
+            "v_th": args.event_v_th,
+        }
+
     model = SpikformerYOLOXDetector(
         num_classes=args.num_classes,
         in_channels=args.model_in_channels,
@@ -951,6 +987,7 @@ def main(args):
         mlp_ratio=args.model_mlp_ratio,
         drop_path_rate=args.model_drop_path_rate,
         neuron_cfg=neuron_cfg,
+        event_encoder_cfg=event_encoder_cfg,
     ).to(device)
 
     n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -976,32 +1013,52 @@ def main(args):
     if args.resume:
         ckpt = torch.load(args.resume, map_location="cpu",weights_only=False)
 
-        model.load_state_dict(ckpt["model"])
-        optimizer.load_state_dict(ckpt["optimizer"])
-
-        best_map50 = ckpt.get("best_map50", best_map50)
-
-        # Override learning rate from command line after loading optimizer state.
-        for param_group in optimizer.param_groups:
-            param_group["lr"] = args.lr
-
-        if scaler is not None and "scaler" in ckpt:
-            scaler.load_state_dict(ckpt["scaler"])
-
-        global_step = ckpt.get("global_step", 0)
-        best_val_loss = ckpt.get("best_val_loss", best_val_loss)
-
-        if ckpt.get("finished_epoch", True):
-            start_epoch = ckpt["epoch"] + 1
-        else:
-            start_epoch = ckpt["epoch"]
-
-        print(
-            f"Resumed from {args.resume}, "
-            f"start_epoch={start_epoch}, global_step={global_step}, "
-            f"best_val_loss={best_val_loss}, "
-            f"new_lr={optimizer.param_groups[0]['lr']}"
+        incompatible = model.load_state_dict(ckpt["model"], strict=False)
+        missing_keys = incompatible.missing_keys
+        unexpected_keys = incompatible.unexpected_keys
+        warm_start_encoder = (
+            bool(missing_keys)
+            and all(key.startswith("event_encoder.") for key in missing_keys)
+            and not unexpected_keys
         )
+
+        if unexpected_keys or (missing_keys and not warm_start_encoder):
+            raise RuntimeError(
+                "Checkpoint model parameters do not match this model. "
+                f"Missing keys: {missing_keys}; unexpected keys: {unexpected_keys}"
+            )
+
+        if warm_start_encoder:
+            print(
+                "Checkpoint has no learnable event encoder; loaded matching model "
+                "weights and will start with a fresh optimizer at epoch 0."
+            )
+        else:
+            optimizer.load_state_dict(ckpt["optimizer"])
+
+            best_map50 = ckpt.get("best_map50", best_map50)
+
+            # Override learning rate from command line after loading optimizer state.
+            for param_group in optimizer.param_groups:
+                param_group["lr"] = args.lr
+
+            if scaler is not None and "scaler" in ckpt:
+                scaler.load_state_dict(ckpt["scaler"])
+
+            global_step = ckpt.get("global_step", 0)
+            best_val_loss = ckpt.get("best_val_loss", best_val_loss)
+
+            if ckpt.get("finished_epoch", True):
+                start_epoch = ckpt["epoch"] + 1
+            else:
+                start_epoch = ckpt["epoch"]
+
+            print(
+                f"Resumed from {args.resume}, "
+                f"start_epoch={start_epoch}, global_step={global_step}, "
+                f"best_val_loss={best_val_loss}, "
+                f"new_lr={optimizer.param_groups[0]['lr']}"
+            )
 
     print("Start training")
     start_time = time.time()
@@ -1063,6 +1120,22 @@ def main(args):
         writer.add_scalar("train_epoch/loss", train_loss, epoch)
         writer.add_scalar("val/loss", val_loss, epoch)
         writer.add_scalar("val/best_val_loss", best_val_loss, epoch)
+        if model.event_encoder is not None:
+            writer.add_scalar(
+                "event_encoder/tau_ms",
+                model.event_encoder.tau_ms.detach().item(),
+                epoch,
+            )
+            writer.add_scalar(
+                "event_encoder/event_weight",
+                model.event_encoder.event_weight.detach().item(),
+                epoch,
+            )
+            writer.add_scalar(
+                "event_encoder/v_th",
+                model.event_encoder.v_th.detach().item(),
+                epoch,
+            )
 
         checkpoint = build_checkpoint(
             model=model,

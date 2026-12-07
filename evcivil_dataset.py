@@ -323,6 +323,114 @@ class EVCivilCumulativeDetectionDataset(EVCivilDetectionDataset):
         return torch.from_numpy(spikes)
 
 
+class EVCivilCumulativeDetectionDatasetV2(EVCivilDetectionDataset):
+    """Cumulative events with time-based decay.
+
+    The default tau_ms reproduces decay=0.3 for a 60 ms window with T=16.
+    """
+
+    def __init__(
+        self,
+        root: str,
+        split: str = "train",
+        train_ratio: float = 0.8,
+        T: int = 16,
+        input_size: Tuple[int, int] = (256, 256),
+        window_ms: float = 30.0,
+        use_field: bool = True,
+        use_lab: bool = True,
+        seed: int = 2021,
+        min_boxes: int = 1,
+        verbose: bool = True,
+        max_samples=None,
+        max_sequences=None,
+        tau_ms: float = 3.112,
+        event_weight: float = 0.8,
+        v_th: float = 1.0,
+    ):
+        if not np.isfinite(tau_ms) or tau_ms <= 0:
+            raise ValueError(f"tau_ms must be a positive finite number, got {tau_ms}")
+        if not np.isfinite(event_weight) or event_weight < 0:
+            raise ValueError(
+                f"event_weight must be a non-negative finite number, got {event_weight}"
+            )
+        if not np.isfinite(v_th) or v_th <= 0:
+            raise ValueError(f"v_th must be a positive finite number, got {v_th}")
+        if int(T) <= 0:
+            raise ValueError(f"T must be a positive integer, got {T}")
+
+        super().__init__(
+            root=root,
+            split=split,
+            train_ratio=train_ratio,
+            T=T,
+            input_size=input_size,
+            window_ms=window_ms,
+            use_field=use_field,
+            use_lab=use_lab,
+            seed=seed,
+            min_boxes=min_boxes,
+            verbose=verbose,
+            max_samples=max_samples,
+            max_sequences=max_sequences,
+        )
+        self.tau_ms = float(tau_ms)
+        self.event_weight = float(event_weight)
+        self.v_th = float(v_th)
+
+    def _events_to_tensor(self, events: Dict[str, np.ndarray], t0: int, t1: int) -> torch.Tensor:
+        stimuli = np.zeros((self.T, 2, self.input_h, self.input_w), dtype=np.float32)
+
+        if len(events["t"]) == 0:
+            return torch.from_numpy(stimuli)
+
+        orig_w, orig_h = 346.0, 260.0
+        x = np.clip((events["x"] / orig_w) * self.input_w, 0, self.input_w - 1).astype(np.int64)
+        y = np.clip((events["y"] / orig_h) * self.input_h, 0, self.input_h - 1).astype(np.int64)
+        p = np.clip(events["p"], 0, 1).astype(np.int64)
+
+        denom = max(t1 - t0, 1)
+        tb = ((events["t"] - t0) / denom * self.T).astype(np.int64)
+        tb = np.clip(tb, 0, self.T - 1)
+
+        np.add.at(stimuli, (tb, p, y, x), self.event_weight)
+
+        delta_t_ms = denom / (1000.0 * self.T)
+        decay = float(np.exp(-delta_t_ms / self.tau_ms))
+
+        membrane_potential = np.zeros_like(stimuli)
+        membrane_potential[0] = stimuli[0]
+        for time_bin in range(1, self.T):
+            membrane_potential[time_bin] = (
+                decay * membrane_potential[time_bin - 1] + stimuli[time_bin]
+            )
+
+        spikes = (membrane_potential > self.v_th).astype(np.float32)
+        return torch.from_numpy(spikes)
+
+
+class EVCivilRawEventDetectionDataset(EVCivilDetectionDataset):
+    """Event dataset returning binned event counts before leaky integration."""
+
+    def _events_to_tensor(self, events: Dict[str, np.ndarray], t0: int, t1: int) -> torch.Tensor:
+        counts = np.zeros((self.T, 2, self.input_h, self.input_w), dtype=np.float32)
+
+        if len(events["t"]) == 0:
+            return torch.from_numpy(counts)
+
+        orig_w, orig_h = 346.0, 260.0
+        x = np.clip((events["x"] / orig_w) * self.input_w, 0, self.input_w - 1).astype(np.int64)
+        y = np.clip((events["y"] / orig_h) * self.input_h, 0, self.input_h - 1).astype(np.int64)
+        p = np.clip(events["p"], 0, 1).astype(np.int64)
+
+        denom = max(t1 - t0, 1)
+        tb = ((events["t"] - t0) / denom * self.T).astype(np.int64)
+        tb = np.clip(tb, 0, self.T - 1)
+
+        np.add.at(counts, (tb, p, y, x), 1.0)
+        return torch.from_numpy(counts)
+
+
 def detection_collate_fn(batch):
     images, targets = zip(*batch)
     images = torch.stack(images, dim=0)
