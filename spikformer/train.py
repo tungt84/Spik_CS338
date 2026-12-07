@@ -1177,12 +1177,19 @@ def main(args):
                 f"R={eval_metrics['recall_micro']:.4f}, "
                 f"IoU={eval_metrics['mean_best_iou']:.4f}"
             )
-
+        if model.event_encoder is None:
+            event_msg = ""
+        else:
+            event_msg = (
+                f", event_encoder_tau_ms={model.event_encoder.tau_ms.detach().item():.4f}, "
+                f"event_encoder_event_weight={model.event_encoder.event_weight.detach().item():.4f}, "
+                f"event_encoder_v_th={model.event_encoder.v_th.detach().item():.4f}"
+            )
         print(
             f"Epoch {epoch}: train_loss={train_loss:.4f}, "
             f"val_loss={val_loss:.4f}, best_val_loss={best_val_loss:.4f}, "
             f"best_map50={best_map50:.4f}, "
-            f"global_step={global_step}{det_msg}, time={total_time}"
+            f"global_step={global_step}{det_msg}{event_msg}, time={total_time}"
         )
 
     writer.close()
