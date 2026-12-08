@@ -327,6 +327,14 @@ def train_one_epoch(
             loss_dict,
             lr=optimizer.param_groups[0]["lr"],
         )
+        event_encoder_metrics = {}
+        if model.event_encoder is not None:
+            event_encoder_metrics = {
+                "event_encoder_tau_ms": model.event_encoder.tau_ms.detach().item(),
+                "event_encoder_event_weight": model.event_encoder.event_weight.detach().item(),
+                "event_encoder_v_th": model.event_encoder.v_th.detach().item(),
+            }
+            metric_logger.update(**event_encoder_metrics)
         metric_logger.meters["img/s"].update(batch_size / (time.time() - start_time))
 
         if writer is not None and global_step % args.log_every_iters == 0:
@@ -337,6 +345,8 @@ def train_one_epoch(
             writer.add_scalar("train_iter/l1_loss", to_float(loss_dict["l1_loss"]), global_step)
             writer.add_scalar("train_iter/num_fg", to_float(loss_dict["num_fg"]), global_step)
             writer.add_scalar("train_iter/lr", optimizer.param_groups[0]["lr"], global_step)
+            for name, value in event_encoder_metrics.items():
+                writer.add_scalar(f"train_iter/{name}", value, global_step)
 
         if args.save_every_iters > 0 and global_step % args.save_every_iters == 0:
             ckpt = build_checkpoint(
