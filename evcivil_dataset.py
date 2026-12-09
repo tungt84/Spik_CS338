@@ -5,6 +5,9 @@ import h5py
 import numpy as np
 import torch
 from torch.utils.data import Dataset
+import os
+from pathlib import Path
+import sys
 
 
 class EVCivilDetectionDataset(Dataset):
@@ -92,8 +95,21 @@ class EVCivilDetectionDataset(Dataset):
         if len(self.samples) == 0:
             raise RuntimeError("No detection samples found. Check dataset root and label files.")
 
+
+
+    def rglob_with_symlinks(root: Path, pattern: str):
+        if sys.version_info >= (3, 13):
+            yield from root.rglob(pattern, recurse_symlinks=True)
+        else:
+            for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+                base = Path(dirpath)
+                for name in filenames + dirnames:
+                    full_path = base / name
+                    if full_path.match(pattern):
+                        yield full_path
+
     def _collect_sequences(self) -> List[Dict]:
-        label_files = sorted(self.root.rglob("*_label.npy",recurse_symlinks=True))
+        label_files = sorted(self.rglob_with_symlinks(self.root, "*_label.npy") ) #self.root.rglob("*_label.npy",recurse_symlinks=True)
 
         items = []
         for label_path in label_files:
