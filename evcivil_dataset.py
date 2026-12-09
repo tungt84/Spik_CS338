@@ -97,7 +97,7 @@ class EVCivilDetectionDataset(Dataset):
 
 
 
-    def rglob_with_symlinks(root: Path, pattern: str):
+    def rglob_with_symlinks(self,root: Path, pattern: str):
         if sys.version_info >= (3, 13):
             yield from root.rglob(pattern, recurse_symlinks=True)
         else:
