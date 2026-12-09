@@ -43,7 +43,8 @@ __pycache__/
 !utils.py
 
 !evcivil_dataset.py
-
+!*.ipynb
+!requirements-rocm.txt
 # Ignore datasets
 datasets/
 data/
