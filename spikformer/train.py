@@ -832,6 +832,13 @@ def build_neuron_cfg_from_args(args):
     }
 
 
+def load_event_encoder_params_from_ckpt(model, ckpt_model_state):
+    with torch.no_grad():
+        model.event_encoder.raw_tau_ms.copy_(ckpt_model_state["event_encoder.raw_tau_ms"])
+        model.event_encoder.raw_event_weight.copy_(ckpt_model_state["event_encoder.raw_event_weight"])
+        model.event_encoder.raw_v_th.copy_(ckpt_model_state["event_encoder.raw_v_th"])
+
+
 def main(args):
     device = torch.device(args.device)
     image_size = (args.input_height, args.input_width)
@@ -1023,14 +1030,40 @@ def main(args):
     if args.resume:
         ckpt = torch.load(args.resume, map_location="cpu",weights_only=False)
 
-        incompatible = model.load_state_dict(ckpt["model"], strict=False)
+        ckpt_model_state = ckpt["model"]
+        model_has_event_encoder = model.event_encoder is not None
+        ckpt_event_encoder_keys = sorted(
+            key for key in ckpt_model_state.keys() if key.startswith("event_encoder.")
+        )
+        required_event_encoder_keys = {
+            "event_encoder.raw_tau_ms",
+            "event_encoder.raw_event_weight",
+            "event_encoder.raw_v_th",
+        }
+        ckpt_has_all_event_encoder_params = required_event_encoder_keys.issubset(
+            ckpt_model_state.keys()
+        )
+
+        incompatible = model.load_state_dict(ckpt_model_state, strict=False)
         missing_keys = incompatible.missing_keys
         unexpected_keys = incompatible.unexpected_keys
+
         warm_start_encoder = (
-            bool(missing_keys)
+            model_has_event_encoder
+            and not ckpt_event_encoder_keys
+            and bool(missing_keys)
             and all(key.startswith("event_encoder.") for key in missing_keys)
             and not unexpected_keys
         )
+
+        if model_has_event_encoder and ckpt_event_encoder_keys and not ckpt_has_all_event_encoder_params:
+            missing_event_params = sorted(
+                required_event_encoder_keys - set(ckpt_event_encoder_keys)
+            )
+            raise RuntimeError(
+                "Checkpoint has partial event_encoder parameters. "
+                f"Found: {ckpt_event_encoder_keys}; missing required: {missing_event_params}"
+            )
 
         if unexpected_keys or (missing_keys and not warm_start_encoder):
             raise RuntimeError(
@@ -1044,6 +1077,13 @@ def main(args):
                 "weights and will start with a fresh optimizer at epoch 0."
             )
         else:
+            if model_has_event_encoder and ckpt_has_all_event_encoder_params:
+                load_event_encoder_params_from_ckpt(model, ckpt_model_state)
+                print(
+                    "Loaded event encoder parameters from checkpoint: "
+                    "event_encoder.raw_tau_ms, event_encoder.raw_event_weight, event_encoder.raw_v_th"
+                )
+
             optimizer.load_state_dict(ckpt["optimizer"])
 
             best_map50 = ckpt.get("best_map50", best_map50)
