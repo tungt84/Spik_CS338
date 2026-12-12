@@ -76,6 +76,18 @@ Before running, make sure that:
 
 ## Results
 
+### Run the ev-CIVIL loss convergence experiment on Kaggle
+
+Import [the Kaggle notebook](evcivil-loss-convergence-kaggle.ipynb), enable a GPU and Internet, and attach the ev-CIVIL Field and Laboratory datasets. The notebook resolves both directories under `/kaggle/input`, verifies recording and ground-truth checksums, and runs a GPU smoke test before the nine paired training runs. It uses the installed PyTorch/torchvision pair and the torch neuron backend.
+
+For a local CUDA environment with PyTorch, torchvision, spikingjelly 0.0.0.0.12, h5py and pycocotools installed, run:
+
+```sh
+python experiments/evcivil_loss_convergence.py train --data data --output pilot_runs/convergence
+```
+
+Each seed and arm saves a checkpoint every 64 updates. Repeat the command with the same output directory to resume. On Kaggle, save the output as a notebook version and attach it to the next session using the notebook's `resume_from` setting. Use the same code, runtime and GPU type. The final `results.json` contains per-seed outcomes and acceptance checks. `curves.csv` contains validation mAP by optimizer step. A fresh Git checkout contains the model, evaluator, runner and split manifest.
+
 The current experimental results are provided in the `figs/` directory.
 
 ### Best mAP@50

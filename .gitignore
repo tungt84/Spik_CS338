@@ -29,6 +29,9 @@
 
 !yolox/
 !yolox/**
+!experiments/
+!experiments/*.py
+!experiments/evcivil_w60_manifest.json
 # Ignore Python cache
 __pycache__/
 **/__pycache__/
