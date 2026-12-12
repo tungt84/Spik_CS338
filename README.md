@@ -78,7 +78,7 @@ Before running, make sure that:
 
 ### Run the ev-CIVIL loss convergence experiment on Kaggle
 
-Import [the Kaggle notebook](evcivil-loss-convergence-kaggle.ipynb), enable a GPU and Internet, and attach the ev-CIVIL Field and Laboratory datasets. The notebook resolves both directories under `/kaggle/input`, verifies recording and ground-truth checksums, and runs a GPU smoke test before the nine paired training runs. It uses the installed PyTorch/torchvision pair and the torch neuron backend.
+Import [the Kaggle notebook](evcivil-loss-convergence-kaggle.ipynb), enable a GPU and Internet, and use **Add Input** to attach the [ev-CIVIL Field dataset](https://www.kaggle.com/datasets/tungtran2026/evcivil-field-dataset) and [ev-CIVIL Laboratory dataset](https://www.kaggle.com/datasets/tungtran2026/ev-civil-laboratory-dataset). The notebook resolves both directories under `/kaggle/input`, verifies recording and ground-truth checksums, and runs a GPU smoke test before the nine paired training runs. It uses the installed PyTorch/torchvision pair and the torch neuron backend.
 
 For a local CUDA environment with PyTorch, torchvision, spikingjelly 0.0.0.0.12, h5py and pycocotools installed, run:
 
