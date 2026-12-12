@@ -1,6 +1,7 @@
 """Render an ev-CIVIL convergence report from the completed matrix."""
 import argparse
 import csv
+import hashlib
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -15,9 +16,17 @@ def readable(value, digits=0):
     return "Chưa đạt" if value is None else f"{value:.{digits}f}"
 
 
-def render(folder):
+def render(folder, manifest=None):
     results = json.loads((folder / "results.json").read_bytes())
     protocol = json.loads((folder / "protocol.json").read_bytes())
+    local_manifest = folder / "evcivil_w60_manifest.json"
+    if manifest is None:
+        manifest = local_manifest if local_manifest.exists() else Path(__file__).with_name(local_manifest.name)
+    cohort = manifest.read_bytes()
+    if hashlib.sha256(cohort).hexdigest() != protocol["protocol"]["manifest"]:
+        raise ValueError("Manifest checksum differs from the training protocol")
+    if manifest.resolve() != local_manifest.resolve():
+        local_manifest.write_bytes(cohort)
     names = {"bce": "BCE", "focal": "Focal", "scheduled": "Focal → BCE"}
     with (folder / "curves.csv").open(encoding="utf-8", newline="") as f:
         curves = list(csv.DictReader(f))
@@ -57,16 +66,20 @@ def render(folder):
                   "|---:|---|---:|---:|---:|---:|---:|---:|"])
     for r in results["runs"]:
         ap = r["ap50_by_class"]
-        lines.append(f"| {r['seed']} | {names[r['arm']]} | {readable(r['steps'])} | {readable(r['seconds'],1)} | "
+        history = f"{r['seed']}/{r['arm']}/history.json"
+        lines.append(f"| {r['seed']} | [{names[r['arm']]}]({history}) | {readable(r['steps'])} | {readable(r['seconds'],1)} | "
                      f"{100*r['final_ap']:.3f} | {100*ap['Crack']:.3f} | {100*ap['Spalling']:.3f} | {100*r['firing_rate']:.3f} |")
     lines.extend(["",f"GPU {protocol['protocol']['gpu']}. Thời gian đến ngưỡng gồm huấn luyện và validation định kỳ. "
                   "Kết luận giới hạn ở cohort validation W60/T16, encoder nhị phân và model width 64, depth 1. "
                   "Ngưỡng và lịch chuyển γ được chọn trong phân tích thăm dò trên cùng cohort.",
-                  "", "[Protocol](protocol.json) · [Các điểm validation](curves.csv) · [Kết quả từng seed](results.json)"])
+                  "", "[Protocol](protocol.json) · [Manifest train/validation](evcivil_w60_manifest.json) · "
+                  "[Các điểm validation](curves.csv) · [Kết quả từng seed](results.json)"])
     (folder/"report.md").write_text("\n".join(lines)+"\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    render(parser.parse_args().output)
+    parser.add_argument("--manifest", type=Path, help="Manifest used by the training run")
+    args = parser.parse_args()
+    render(args.output, args.manifest)
