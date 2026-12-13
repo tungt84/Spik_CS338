@@ -76,6 +76,60 @@ Before running, make sure that:
 
 ## Results
 
+### Local LIF2 loss comparison
+
+This pilot uses the [LIF2 notebook configuration](configs/spikformer_kaggle_lifv2.py)
+with a trainable leaky encoder, 16 bins, 256 × 256 input, Spikformer width 256,
+16 heads, depth 2 and the YOLOX head. The notebook window settings are 78, 85
+and 120 ms. The ROCm notebook named `w78` sets `window_ms=85` in its source.
+
+Use a CUDA environment with PyTorch, torchvision, CuPy, SpikingJelly 0.0.0.0.12,
+pycocotools, NumPy, h5py and filelock. Place `Field_dataset` and
+`Laboratory_dataset` under `data`. Run from the repository root in PowerShell.
+
+```powershell
+.\.venv-pilot\Scripts\python.exe -B experiments/verify_lif2_losses.py
+.\.venv-pilot\Scripts\python.exe -B -u experiments/evcivil_lif2_losses.py
+.\.venv-pilot\Scripts\python.exe -B experiments/verify_lif2_losses.py --output pilot_runs/lif2-loss-pilot
+```
+
+The default run uses seed 11027, FP32, batch 4 and AdamW at 0.0001. It selects
+128 training and 48 validation centers from the [audited manifest](experiments/evcivil_w60_manifest.json)
+and checks the recording hashes. Only the centers and split membership carry
+over from W60. Each window rebuilds counts and in-window annotations with the
+original centered LIF2 convention. The label set can change with window size.
+Compare each arm to BCE within its own window.
+
+For each seed and window, two shared BCE epochs establish the model, optimizer,
+random state and train firing reference. All arms start epoch 3 from that
+checkpoint with identical batch orders. The encoder remains trainable throughout.
+
+| Arm | Intervention after warm-up |
+|---|---|
+| `bce` | Keep the original YOLOX detection objective |
+| `spike` | Add `100 * relu(backbone_rate - 0.8 * warmup_rate)` across all backbone LIF outputs |
+| `retention` | Prioritize boxes with lower fractions of raw events at active LIF2 bins, polarities and pixels, recomputed on every forward pass |
+| `density` | Prioritize boxes with lower raw event density using training percentiles |
+
+The two box losses weight positive objectness BCE after SimOTA matching. Eligible
+weights have mean one, target mean absolute deviation 0.10 and bounds [0.5, 1.5].
+Empty boxes receive weight one. The retention arm also leaves zero-retention
+boxes neutral. These weights are detached from autograd. The detector still
+backpropagates through the encoder.
+
+The default comparison uses validation mAP50–95 and backbone firing at epoch 4.
+It is a short, single-seed experiment. No held-out test set is scored.
+`pilot_runs/lif2-loss-pilot` stores the protocol, input hashes, per-epoch histories,
+latest checkpoints and final `results.json`. The last command checks the saved
+weights against their recorded hashes and writes `report.md` with paired AP
+and firing differences. Repeat the same training invocation to resume
+at the last completed epoch. Use a separate output directory if settings or
+source files change. For a longer run across three seeds use the following.
+
+```powershell
+.\.venv-pilot\Scripts\python.exe -B -u experiments/evcivil_lif2_losses.py --seeds 11027 24029 37031 --epochs 8 --train-size 1024 --val-size 192 --output pilot_runs/lif2-loss-3seed
+```
+
 ### Local ev-CIVIL spike efficiency experiment and Kaggle backup
 
 Use the local CUDA environment with PyTorch, torchvision, SpikingJelly 0.0.0.0.12,
