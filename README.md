@@ -76,6 +76,54 @@ Before running, make sure that:
 
 ## Results
 
+### Local ev-CIVIL spike efficiency experiment and Kaggle backup
+
+Use the local CUDA environment with PyTorch, torchvision, SpikingJelly 0.0.0.0.12,
+pycocotools, NumPy, h5py and filelock. Put `Field_dataset` and `Laboratory_dataset`
+under `data`. Run the following commands from the repository root.
+
+```powershell
+.\.venv-pilot\Scripts\python.exe -B experiments/verify_spike_efficiency.py --output pilot_runs/spike-check
+.\.venv-pilot\Scripts\python.exe -B -u experiments/evcivil_spike_efficiency.py train
+```
+
+Use a fresh verification folder for each check. Training resumes automatically from
+`pilot_runs/spike-efficiency-w60/<seed>/<arm>/latest.pth`. Each epoch saves a full
+checkpoint including optimizer, random states and best weights. The separately
+exported `best.pth` uses the highest validation mAP50–95, with ties going to the
+earliest epoch. The comparison in `report.md` uses the final epoch of all 12 runs.
+
+All arms use the same W60/T16 cohort, YOLOX BCE, initialization and shuffled order
+within a seed. The adaptive encoder assigns each timestamp group to a bin based
+on the midpoint of its rank among events in the window. Simultaneous events stay
+together. The spike budget adds `weight * relu(firing_rate - target)` to the
+training loss. Defaults are `--weight 100 --target 0.03034`. Firing rate counts
+spikes across all LIF outputs divided by the total number of output elements.
+Use a separate `--output` when changing these settings.
+
+| Arm | Bin boundaries | Spike budget |
+|---|---|---|
+| baseline | Equal time | Off |
+| spike | Equal time | On |
+| adaptive | Event ranks | Off |
+| combined | Event ranks | On |
+
+To back up a local run, package its latest checkpoints together with the source.
+Omit `--run` to create a source-only archive for a fresh start.
+
+```powershell
+.\.venv-pilot\Scripts\python.exe -B experiments/pack_spike_backup.py --run pilot_runs/spike-efficiency-w60 --output pilot_runs/backup/spike-backup.zip
+```
+
+Import [the backup notebook](evcivil-spike-efficiency-kaggle.ipynb) in Kaggle,
+attach the ZIP as a private dataset plus the two ev-CIVIL inputs linked in the
+notebook, and enable GPU and Internet. It prints the checkpoints found and the
+epoch restored for each run. Changing GPU or library versions can affect results.
+The runner checks source, encoded data and initial weights and logs the runtime
+at each epoch. It measures all final checkpoints on the same device in a separate
+batch-one forward benchmark. Rebuild the tables from completed logs with
+`python experiments/report_spike_efficiency.py pilot_runs/spike-efficiency-w60`.
+
 ### Run the ev-CIVIL loss convergence experiment on Kaggle
 
 Import [the Kaggle notebook](evcivil-loss-convergence-kaggle.ipynb), enable a GPU and Internet, and use **Add Input** to attach the [ev-CIVIL Field dataset](https://www.kaggle.com/datasets/tungtran2026/evcivil-field-dataset) and [ev-CIVIL Laboratory dataset](https://www.kaggle.com/datasets/tungtran2026/ev-civil-laboratory-dataset). The notebook resolves both directories under `/kaggle/input`, verifies recording and ground-truth checksums, and runs a GPU smoke test before the nine paired training runs. It uses the installed PyTorch/torchvision pair and the torch neuron backend.
