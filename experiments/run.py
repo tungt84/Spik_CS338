@@ -49,6 +49,8 @@ STEPS = {
                   RUNS / "spike-efficiency-leaky-w60-smoke"),
     "phase1": Step("2026-12-14", "1_losses/evcivil_loss_comparison.py",
                    "Phase 1 - Fixed E00 and three losses", REFERENCE),
+    "phase2": Step("2026-12-14", "2_encoder_loss/evcivil_encoder_loss_comparison.py",
+                   "Phase 2 - Fixed vs Learnable Leaky", PHASE2, PHASE2.parent / "smoke-01"),
 }
 PHASES = {command: Path(step.script).stem for command, step in STEPS.items()}
 TOOLS = (
@@ -56,6 +58,7 @@ TOOLS = (
     "verify_spike_efficiency", "report_spike_efficiency", "pack_spike_backup",
     "verify_lif2_losses", "verify_leaky_w60",
     "verify_loss_comparison", "verify_loss_scoring", "pack_loss_comparison",
+    "verify_encoder_loss",
 )
 
 
