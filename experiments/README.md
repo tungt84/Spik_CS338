@@ -10,6 +10,7 @@ Chạy `python experiments/run.py timeline` từ thư mục gốc. [Hướng d�
 | 04 | 13/12 | [`leaky`](pilots/04_leaky/) | Bốn cấu hình của bước 02 hoạt động thế nào với Learnable Leaky W60? | Spike riêng giảm mAP. Kết hợp với chia bin theo event tăng mAP và giảm firing 27,80% so với BCE cùng encoder. |
 | 05 | 14/12 | [`phase1`](1_losses/) | Khi cố định encoder E00, từng loss mang lại gì? | So B/S/R/D. Chọn SR để thăm dò thêm trên validation. Lưu `selection.json`. |
 | 06 | 14/12 | [`phase2`](2_encoder_loss/) | Cùng loss, Fixed và Learnable khác nhau thế nào? | Validation BCE epoch 8 chọn Learnable. Lưu `encoder_selection.json`. |
+| 07 | 15/12 | [`phase3`](3_spatial_retention/) | 3A phạt theo vùng. 3B phối hợp retention với density. | SP và H đều trượt tiêu chí. `candidates_locked.json` rỗng ở trường `candidates`. Không chạy SPH hoặc Phase 4. |
 
 ## 05 · Phase 1 · So sánh loss với Fixed E00
 
@@ -99,3 +100,52 @@ Lượt local `paired-01` dùng Python 3.13.18, PyTorch 2.11.0+cu130, RTX 5060 T
 - Chọn Learnable Leaky theo BCE validation epoch 8, mAP50–95 đạt 1,0320% so với 0,8932% của Fixed.
 - Learnable + Spike đạt 0,6541% mAP50–95 Field, cao hơn Learnable + BCE 0,1834 điểm phần trăm. CI 95% từ −0,0057 đến +0,4774 điểm phần trăm và một seed giảm mAP. Firing giảm 18,27%, còn thiếu 1,73 điểm phần trăm so với mục tiêu 20%.
 - Signal Retention tăng 0,0881 điểm phần trăm mAP trên Fixed và giảm 0,0558 điểm phần trăm trên Learnable so với BCE cùng encoder. Cả hai CI 95% chứa 0. Chưa có bằng chứng độc lập về lợi ích hay tương tác.
+
+## 07 · Phase 3 · Phạt theo vùng và ưu tiên theo tín hiệu
+
+Dùng Learnable Leaky theo quyết định trong `pilot_runs/encoder-loss-w60/paired-01/encoder_selection.json`. [spatial_protocol.py](3_spatial_retention/spatial_protocol.py) khóa SHA-256 của quyết định này bằng `LOCK_SHA`. Lượt Phase 2 mới chỉ dùng được nếu khớp bản đã khóa. Preflight kiểm hash của quyết định, nguồn và kết quả validation. Cố định W60/T16, seed 11027, 24029, 37031. Mỗi lượt có hai epoch BCE và sáu epoch can thiệp. Kiểm tra `reuse_audit.json` trước khi train. Nhập đủ ba seed mỗi nhóm BCE/S/R. Khi nhập được 0, 1, 2 hoặc 3 nhóm, cần lần lượt 24, 21, 18 hoặc 15 lượt mới. Kết hợp SPH thêm 3 lượt duy nhất khi SP và H cùng đạt.
+
+~~~powershell
+$py = ".\.venv-pilot\Scripts\python.exe"
+$ref = "pilot_runs/encoder-loss-w60/paired-01"
+$run = "pilot_runs/spatial-retention-w60/paired-new-01"
+& $py experiments/run.py verify_spatial_retention
+& $py experiments/run.py phase3 smoke --reference $ref --output pilot_runs/spatial-retention-w60/smoke-new-01
+& $py experiments/run.py phase3 preflight --reference $ref --output $run
+& $py experiments/run.py phase3 train --output $run
+& $py experiments/run.py phase3 evaluate --output $run
+& $py experiments/run.py phase3 report --output $run
+& $py experiments/run.py verify_spatial_retention --completed $run
+& $py experiments/run.py phase3 pack --output $run --archive "$run-backup.zip"
+~~~
+
+**3A** đo foreground bằng hợp các box đã clip trên từng lưới LIF. S phạt toàn cục. EQ phạt riêng hai vùng với cùng trọng số. SP đặt trọng số foreground 0,25 và background 1. PAD giãn foreground thêm một ô. Khóa θ từng vùng bằng 0,8 lần tổng spike chia tổng phần tử qua 512 bước train đầu. Sau đó cộng 100 lần trung bình của max(0, firing − θ) có trọng số bằng diện tích nhân hệ số vùng. Vùng vắng đóng góp 0. Lưới thô có thể được phủ kín và mask chỉ biểu thị vị trí. Xem số batch vắng vùng và độ phủ từng lớp trong `history.json`.
+
+**3B** dùng d = N/(16 × 2 × A) và r = K/N từ spike hiện tại. Phân vị giữa hạng của d được khớp trên train. H dùng u = 0,5(1 − r) + 0,5(1 − phân vị). R và DEN dùng riêng từng thành phần. Box N = 0 trung tính, K = 0 chỉ dùng được cho DEN. Sau SimOTA, chuẩn hóa trọng số positive hợp lệ về trung bình 1 trong [0,5, 1,5]. Tính δ = tổng |w − 1| chia số positive kể cả trung tính ở epoch 3–8. H bị loại nếu δ của H/R/DEN dưới 0,05 hoặc chênh H với từng đối chứng trên 0,01 ở bất kỳ seed nào.
+
+### Kết quả pilot local ngày 15/12/2026
+
+Đã hoàn thành 15 lượt mới và nhập 9 lượt BCE/S/R đã đối chiếu từ Phase 2. Tổng cộng 24 lượt × 8 epoch, 49.152 cập nhật. Sàng lọc dùng validation cuối epoch 8, trung bình ba seed trên 192 cửa sổ. Độ bao phủ đo sau NMS cho 80 GT Crack và 63 GT Spalling có retention thấp theo mốc E00. Các số dưới đây dùng đơn vị phần trăm.
+
+| Nhánh | mAP50–95 | Firing | Giảm firing so với BCE | Bao phủ Crack yếu | Bao phủ Spalling yếu |
+|---|---:|---:|---:|---:|---:|
+| BCE | 1,0320 | 3,5640 | 0,0000 | 30,42 | 39,15 |
+| S | 1,0945 | 2,8179 | 20,9342 | 30,42 | 40,21 |
+| EQ | 1,1789 | 2,7778 | 22,0604 | 29,58 | 41,27 |
+| SP | 0,8768 | 2,8516 | 19,9881 | 31,67 | 41,27 |
+| PAD | 1,2170 | 2,8764 | 19,2938 | 32,08 | 43,39 |
+| R | 1,3066 | 3,5792 | −0,4260 | 30,42 | 42,33 |
+| DEN | 1,1930 | 3,5439 | 0,5641 | 27,08 | 38,10 |
+| H | 1,0217 | 3,5362 | 0,7799 | 29,58 | 39,68 |
+
+**Quyết định đã khóa**. SP tăng độ bao phủ ở cả hai lớp so với S nhưng giữ 84,96% mAP của BCE, dưới mốc 95%. Mức giảm firing dưới 20% khi xét số chưa làm tròn. H có cường độ tương đương R và DEN nhưng mAP thấp hơn cả BCE, R, DEN và độ bao phủ hai lớp đều thấp hơn R. Hai giả thuyết chưa đạt tiêu chí của pilot. EQ và PAD chỉ dùng để phân tích cơ chế.
+
+Danh sách ứng viên rỗng. Bỏ qua SPH, giữ nguyên tập độc lập của Phase 4. Mốc chọn này có trước khi chấm lại Field cũ. Trên máy đã chạy, xem [báo cáo](../pilot_runs/spatial-retention-w60/paired-01/report.md), [quyết định](../pilot_runs/spatial-retention-w60/paired-01/candidates_locked.json) và [điểm theo lớp](../pilot_runs/spatial-retention-w60/paired-01/classes.csv). Khi dùng gói ZIP, những tệp này nằm trong thư mục `resume`. Thư mục `pilot_runs` được bỏ qua khi đưa mã nguồn lên Git.
+
+Sau khi khóa quyết định, dùng checkpoint tốt nhất theo validation của từng lượt để chấm 256 cửa sổ thuộc 32 bản ghi Field cũ. mAP50–95 của BCE, S, EQ, SP, R và H lần lượt là 0,4707%, 0,6541%, 0,4492%, 0,2715%, 0,4149% và 0,3943%. Dự đoán của cả chín đối chứng nhập khớp Phase 2. Lợi thế mAP trung bình của EQ và R so với BCE trên validation không lặp lại ở phép đo này. Khoảng tin cậy mô tả 95% cho chênh lệch mAP của từng nhánh đó so với BCE đều bao gồm 0 ở cả hai phép đo. Field cũ chỉ dùng để mô tả.
+
+### Khôi phục Phase 3 và Kaggle
+
+Chạy lại cùng lệnh train để phục hồi ở biên epoch. Dùng `--stop-after-epoch 1` hoặc `2` với smoke để thử giữa warm-up. Chỉ đóng gói sau khi dừng tiến trình ghi. ZIP có mã nguồn phẳng, cache dẫn xuất, quyết định Phase 2 và checkpoint nên cần giữ riêng tư. Dùng tên mới cho mỗi bản sao. Sau khi giải nén, từ thư mục `source` có thể dùng `python experiments/evcivil_spatial_retention.py smoke --output ../resume` với ZIP smoke. Trên bản đầy đủ dùng train, evaluate hoặc report theo mốc đã lưu.
+
+Trên Kaggle, gắn riêng Field_dataset, Laboratory_dataset và ZIP vào [notebook dự phòng](../kaggle_src/evcivil-spatial-retention-kaggle.ipynb). Kiểm đường dẫn, số checkpoint và epoch trước khi nạp. Chỉ tiếp tục train và inference khi runtime khớp, đổi GPU cần chạy lại các nhóm ghép cặp trong một protocol mới. Có thể tính lại báo cáo đã chấm từ ZIP. Kiểm thử local không xác nhận đã chạy trên Kaggle.

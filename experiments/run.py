@@ -51,6 +51,8 @@ STEPS = {
                    "Phase 1 - Fixed E00 and three losses", REFERENCE),
     "phase2": Step("2026-12-14", "2_encoder_loss/evcivil_encoder_loss_comparison.py",
                    "Phase 2 - Fixed vs Learnable Leaky", PHASE2, PHASE2.parent / "smoke-01"),
+    "phase3": Step("2026-12-15", "3_spatial_retention/evcivil_spatial_retention.py",
+                   "Phase 3A - regions / 3B - retention and density", PHASE3, PHASE3.parent / "smoke-01"),
 }
 PHASES = {command: Path(step.script).stem for command, step in STEPS.items()}
 TOOLS = (
@@ -58,7 +60,7 @@ TOOLS = (
     "verify_spike_efficiency", "report_spike_efficiency", "pack_spike_backup",
     "verify_lif2_losses", "verify_leaky_w60",
     "verify_loss_comparison", "verify_loss_scoring", "pack_loss_comparison",
-    "verify_encoder_loss",
+    "verify_encoder_loss", "verify_spatial_retention",
 )
 
 
@@ -70,6 +72,8 @@ def show_timeline():
         print(f"{position:02}  {command:<12} {step.started}  {step.title}")
         print(f"    experiments/{step.script}")
         print(f"    [{status}] {report.relative_to(ROOT).as_posix()}")
+    lock = PHASE3 / "candidates_locked.json"
+    print(f"Phase 4 selection: {lock.relative_to(ROOT).as_posix()}")
     print("Read-only listing. A found report does not verify the underlying run.")
 
 
