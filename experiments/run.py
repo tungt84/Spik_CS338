@@ -47,12 +47,15 @@ STEPS = {
     "leaky": Step("2026-12-13", "pilots/04_leaky/evcivil_leaky_w60.py",
                   "Learnable Leaky W60 with four pilot arms", RUNS / "spike-efficiency-leaky-w60",
                   RUNS / "spike-efficiency-leaky-w60-smoke"),
+    "phase1": Step("2026-12-14", "1_losses/evcivil_loss_comparison.py",
+                   "Phase 1 - Fixed E00 and three losses", REFERENCE),
 }
 PHASES = {command: Path(step.script).stem for command, step in STEPS.items()}
 TOOLS = (
     "verify_loss_convergence", "render_loss_convergence",
     "verify_spike_efficiency", "report_spike_efficiency", "pack_spike_backup",
     "verify_lif2_losses", "verify_leaky_w60",
+    "verify_loss_comparison", "verify_loss_scoring", "pack_loss_comparison",
 )
 
 
@@ -156,7 +159,7 @@ def arguments(command, args):
     """Resolve paths outside the temporary source tree, respecting explicit overrides."""
     defaults = {}
     if command in STEPS or command in (
-        "verify_loss_convergence",  "verify_spike_efficiency", "verify_lif2_losses",
+        "verify_loss_convergence", "verify_loss_comparison", "verify_spike_efficiency", "verify_lif2_losses",
     ):
         defaults["--data"] = ROOT / "data"
     if command in ("phase1", "verify_loss_comparison"):
