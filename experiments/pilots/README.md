@@ -1,6 +1,9 @@
-# ev-CIVIL pilots 01-03
+# ev-CIVIL pilots 01–04
 
-Run from the repository root. See the [experiment timeline](../README.md).
+These four experiments preceded the paired loss comparisons. Follow the [timeline](../README.md)
+for the later phases and the SOP analysis. Run the commands from the repository root.
+Each pilot has its own protocol and baseline. Keep an existing run directory only when
+resuming the same configuration. Choose a fresh `--output` for new training.
 
 ## 01 · Convergence on W60
 
@@ -122,3 +125,57 @@ source files change. For a longer run across three seeds use the following.
 ```
 
 [Source](03_lif2/)
+
+## 04 · Learnable Leaky W60
+
+This experiment replaces binary input with the trainable LIF2 encoder in all
+four W60 arms. The detector, optimizer, BCE objective, seeds, sample order and
+validation procedure follow the [binary W60 experiment](02_binary/).
+It uses the same local CUDA environment and dataset folders as that experiment.
+
+Run from the repository root in PowerShell. The last command also checks
+initial detector weights and per-epoch sample order against the saved binary
+run. Omit the `--binary-reference` argument if those run histories are absent.
+
+```powershell
+.\.venv-pilot\Scripts\python.exe -B -u experiments/run.py leaky smoke
+.\.venv-pilot\Scripts\python.exe -B experiments/run.py verify_leaky_w60 --output pilot_runs/spike-efficiency-leaky-w60-smoke
+.\.venv-pilot\Scripts\python.exe -B -u experiments/run.py leaky train
+.\.venv-pilot\Scripts\python.exe -B experiments/run.py verify_leaky_w60 --binary-reference pilot_runs/spike-efficiency-w60
+```
+
+Each causal window spans [t − 60 ms, t] with labels at t. The loader verifies
+file hashes, ground truth and occupied input positions against the original
+W60 cohort. It preserves repeated events in every bin, pixel and polarity.
+The encoder starts at τ = 3.112 ms, event weight 0.8 and threshold 1.0.
+It updates all three parameters through surrogate gradients. A model step is
+3.75 ms in both views. Equal-event binning therefore uses a uniform model
+clock even when adjacent bins span different lengths of real time.
+
+| Arm | Counts for Learnable Leaky | Training loss |
+|---|---|---|
+| baseline | Equal time | YOLOX BCE and GIoU |
+| spike | Equal time | Same detector plus spike penalty |
+| adaptive | Event ranks | YOLOX BCE and GIoU |
+| combined | Event ranks | Same detector plus spike penalty |
+
+The penalty is `100 * relu(backbone_firing_rate - 0.03034)` from the first
+update. This holds the original W60 setting fixed. The centered LIF2 pilot
+in step 03 uses a separate warm-up protocol. The W60 run uses FP32, batch 4,
+width 64, depth 1, 4 heads and the torch neuron backend. It runs 3 seeds
+for 8 epochs each, with 1,024 train and 192 validation windows. The comparison
+uses mean validation mAP50–95 and firing at epoch 8 against Learnable Leaky
+BCE. The targets are at least 95% of baseline mAP and at most 80% of baseline
+firing. The forward benchmark includes the learnable encoder.
+
+Repeat the training command to resume from the latest completed epoch per
+arm. Outputs live in `pilot_runs/spike-efficiency-leaky-w60`. The final
+`report.md` links to the per-seed histories. Use the following command to
+package a resumable backup for the [Kaggle notebook](../../kaggle_src/evcivil-spike-efficiency-kaggle.ipynb).
+Omit `--run` for a source-only backup.
+
+```powershell
+.\.venv-pilot\Scripts\python.exe -B experiments/run.py pack_spike_backup --leaky --run pilot_runs/spike-efficiency-leaky-w60 --output pilot_runs/backup/leaky-resume/spike-backup.zip
+```
+
+[Source](04_leaky/)

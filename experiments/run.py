@@ -44,12 +44,15 @@ STEPS = {
                    RUNS / "spike-smoke"),
     "lif2": Step("2026-12-13", "pilots/03_lif2/evcivil_lif2_losses.py",
                  "LIF2 with 78, 85 and 120 ms windows", RUNS / "lif2-loss-pilot"),
+    "leaky": Step("2026-12-13", "pilots/04_leaky/evcivil_leaky_w60.py",
+                  "Learnable Leaky W60 with four pilot arms", RUNS / "spike-efficiency-leaky-w60",
+                  RUNS / "spike-efficiency-leaky-w60-smoke"),
 }
 PHASES = {command: Path(step.script).stem for command, step in STEPS.items()}
 TOOLS = (
     "verify_loss_convergence", "render_loss_convergence",
     "verify_spike_efficiency", "report_spike_efficiency", "pack_spike_backup",
-    "verify_lif2_losses",
+    "verify_lif2_losses", "verify_leaky_w60",
 )
 
 

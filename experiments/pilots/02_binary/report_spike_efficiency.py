@@ -99,6 +99,15 @@ def summarize(folder):
     results["firing_ratio"] = candidate["firing"] / base["firing"]
     results["gates"] = dict(quality=results["ap_ratio"] >= config["min_ap_ratio"],
                             activity=results["firing_ratio"] <= config["max_firing_ratio"])
+    if config.get("encoder_type") == "LearnableLeakyEventEncoder":
+        comparisons = {}
+        for arm in ("spike", "adaptive", "combined"):
+            quality = groups[arm]["ap"] / base["ap"]
+            firing = groups[arm]["firing"] / base["firing"]
+            comparisons[arm] = dict(ap_ratio=quality, firing_reduction=1-firing,
+                                    quality_pass=quality >= config["min_ap_ratio"],
+                                    activity_pass=firing <= config["max_firing_ratio"])
+        results["vs_leaky_bce"] = comparisons
     return results
 
 
@@ -106,9 +115,13 @@ def markdown(folder, results):
     protocol = json.loads((folder / "protocol.json").read_bytes())
     config = protocol["config"]
     val = protocol["input"]
+    leaky = config.get("encoder_type") == "LearnableLeakyEventEncoder"
+    timing = ("Phép đo bao gồm Learnable Leaky trong mô hình. Chia bin, chuyển dữ liệu, "
+              "NMS và reset nằm ngoài khoảng đo. " if leaky else
+              "Việc mã hóa, chuyển dữ liệu, NMS và reset nằm ngoài khoảng đo. ")
     verdict = "Đạt" if all(results["gates"].values()) else "Chưa đạt"
     lines = [
-        "# Mã hóa event và hoạt động phát xung trên ev-CIVIL",
+        "# Learnable Leaky W60 trên ev-CIVIL" if leaky else "# Mã hóa event và hoạt động phát xung trên ev-CIVIL",
         "",
         f"**{verdict} mục tiêu kết hợp.** So với BCE chuẩn, cấu hình kết hợp giữ "
         f"{results['ap_ratio']:.2%} mAP và thay đổi firing rate {(results['firing_ratio']-1):+.2%}. "
@@ -125,6 +138,19 @@ def markdown(folder, results):
         scores = " | ".join(f"{100*row[k]:.3f}" for k in ("ap", "ap50", "ap75", "Crack", "Spalling", "firing"))
         p50, p95 = results["forward_ms"][arm]
         lines.append(f"| {NAMES[arm]} | {scores} | {p50:.2f} | {p95:.2f} |")
+    if leaky:
+        lines.extend([
+            "", "## So với BCE dùng cùng Learnable Leaky", "",
+            "Mọi nhánh nhận số event theo pixel và cực tính. Encoder học τ, trọng số event và "
+            "ngưỡng phát spike. Mỗi bước mô hình dài 3,75 ms, kể cả khi chia theo thứ hạng event. "
+            "Mật độ dưới đây đo tỷ lệ ô có event trước encoder. Firing chỉ đo các neuron LIF ở backbone.",
+            "", "| Cấu hình | mAP giữ lại | Giảm firing | Đạt cả hai mục tiêu |",
+            "|---|---:|---:|---|",
+        ])
+        for arm, comparison in results["vs_leaky_bce"].items():
+            passed = comparison["quality_pass"] and comparison["activity_pass"]
+            lines.append(f"| {NAMES[arm]} | {comparison['ap_ratio']:.2%} | "
+                         f"{comparison['firing_reduction']:.2%} | {'Có' if passed else 'Không'} |")
     lines.extend([
         "",
         f"Mật độ đầu vào validation là {val['fixed']['val']['density']:.3%} khi chia đều thời gian "
@@ -132,7 +158,7 @@ def markdown(folder, results):
         f"Loss tăng thêm {config['weight']:g} × max(0, tỷ lệ phát xung toàn backbone − {config['target']:.3%}).",
         "",
         "Thời gian forward batch 1 FP32 trên cùng GPU, 4 lượt làm nóng rồi đo 48 cửa sổ/seed, "
-        "luân phiên thứ tự các nhánh. Việc mã hóa, chuyển dữ liệu, NMS và reset nằm ngoài khoảng đo. "
+        "luân phiên thứ tự các nhánh. " + timing +
         "Firing rate là tỷ lệ phần tử phát xung trên toàn bộ đầu ra LIF. Năng lượng thực tế chưa được đo.",
         "",
         "## Thay đổi ghép cặp theo seed",
