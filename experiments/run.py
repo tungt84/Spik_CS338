@@ -53,6 +53,9 @@ STEPS = {
                    "Phase 2 - Fixed vs Learnable Leaky", PHASE2, PHASE2.parent / "smoke-01"),
     "phase3": Step("2026-12-15", "3_spatial_retention/evcivil_spatial_retention.py",
                    "Phase 3A - regions / 3B - retention and density", PHASE3, PHASE3.parent / "smoke-01"),
+    "sop": Step("2026-12-15", "3_spatial_retention/sop/spatial_sop.py",
+                "Backbone SOPs from Phase 3 checkpoints", PHASE3.with_name(PHASE3.name + "-sop"),
+                report="summary.csv"),
 }
 PHASES = {command: Path(step.script).stem for command, step in STEPS.items()}
 TOOLS = (

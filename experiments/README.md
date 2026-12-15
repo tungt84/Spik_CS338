@@ -1,6 +1,17 @@
 # Timeline thực nghiệm ev-CIVIL
 
-Chạy `python experiments/run.py timeline` từ thư mục gốc. [Hướng dẫn pilot](pilots/README.md).
+Chạy tại gốc repo. Hai lệnh đầu chỉ đọc dữ liệu và dùng được với Python chuẩn. Lệnh đầu liệt kê code và báo cáo mặc định cho từng bước. Lệnh thứ hai cần các bản ghi SOP và kết quả Phase 3 đã lưu trên máy.
+
+~~~powershell
+$python = '.\.venv-pilot\Scripts\python.exe'
+$entry = 'experiments/run.py'
+& $python $entry timeline
+& $python $entry sop summary
+~~~
+
+## Từ câu hỏi nghiên cứu đến kết quả
+
+Ngày trong bảng là ngày bắt đầu từng lượt local, tháng 12/2026. Các bước 01–04 là pilot riêng. Từ bước 05, đối chiếu trong cùng protocol, seed và tập dữ liệu. Bước 07 gồm hai nhánh 3A và 3B dùng chung đối chứng.
 
 | Bước | Ngày | Code và lệnh | Câu hỏi | Kết quả hoặc quyết định |
 |---|---|---|---|---|
@@ -11,6 +22,71 @@ Chạy `python experiments/run.py timeline` từ thư mục gốc. [Hướng d�
 | 05 | 14/12 | [`phase1`](1_losses/) | Khi cố định encoder E00, từng loss mang lại gì? | So B/S/R/D. Chọn SR để thăm dò thêm trên validation. Lưu `selection.json`. |
 | 06 | 14/12 | [`phase2`](2_encoder_loss/) | Cùng loss, Fixed và Learnable khác nhau thế nào? | Validation BCE epoch 8 chọn Learnable. Lưu `encoder_selection.json`. |
 | 07 | 15/12 | [`phase3`](3_spatial_retention/) | 3A phạt theo vùng. 3B phối hợp retention với density. | SP và H đều trượt tiêu chí. `candidates_locked.json` rỗng ở trường `candidates`. Không chạy SPH hoặc Phase 4. |
+| 08 | 15/12 | [`sop`](3_spatial_retention/sop/) | Mức giảm firing chuyển thành bao nhiêu SOP ở backbone? | EQ so với BCE giảm 5,98% SOP trên validation và 2,44% trên Field dùng lại. Đo từ checkpoint đã có. |
+
+**Chọn đúng số liệu.** Mục tiêu 20% ở bước 01 tính trên số lần cập nhật để đạt mAP mục tiêu. Ở bước 02 và 04, 20% là mức giảm firing tương đối với yêu cầu giữ ít nhất 95% mAP. SOP ở bước 08 tính từ số đầu vào khác 0 và số phép toán gắn với mỗi đầu vào của từng lớp được đo. Ba tỷ lệ này có mẫu số khác nhau.
+
+## Kế thừa code của repo
+
+Các lượt mới dùng detector và YOLOX từ repo. Đối chiếu với `origin/main` ở commit `5f76765`. Các lớp mở rộng nằm trong [shared/experiment_detector.py](shared/experiment_detector.py).
+
+```text
+spikformer.model.SpikformerYOLOXDetector
+  └─ ExperimentDetector
+       └─ ComparisonDetector        Phase 1
+            └─ PairedDetector      Phase 2 và 3
+
+yolox.head.YOLOXHead
+  └─ ExperimentHead
+       └─ ComparisonHead           Phase 1, 2 và 3
+```
+
+- **Detector** dùng `super().forward()` để chạy đúng một lần qua encoder, backbone, neck và head. Constructor của repo tạo sẵn head. Lớp con nạp lại đúng trọng số của head đó và giữ nguyên trạng thái RNG.
+- **Objectness** dùng `super().get_assignments()` và `super().get_losses()`. YOLOX dùng chung một module BCE cho objectness và classification. Hook chỉ điều chỉnh BCE của cột objectness khi tensor trỏ đến đúng vùng nhớ của `outputs[:, :, 4:5]`. Nếu repo đổi cách tạo tensor và hook không nhận ra đúng một lần, lệnh dừng. Hook được tháo khi kết thúc forward, kể cả khi có lỗi.
+- **Encoding** dùng `LearnableLeakyEventEncoder` trong [spikformer/model.py](../spikformer/model.py). Với Fixed Leaky, [encoder_loss_model.py](2_encoder_loss/encoder_loss_model.py) dùng lại hàm E00 của Phase 1 trên tensor đếm event. Nhánh retention quan sát đầu ra của encoder và tách gradient khỏi trọng số objectness.
+- **Thực nghiệm riêng** gồm chọn cửa sổ W60, chia tập, tính ưu tiên box, phạt spike, chọn checkpoint và chấm COCO. SOP dùng `SOPSEstimator` từ [val_det.py](../val_det.py). Các kết quả pilot chỉ so sánh trực tiếp trong cùng protocol.
+
+### Phân biệt lượt mới với lượt cũ
+
+Chọn đường dẫn `--output` mới để sử dụng các lớp kế thừa. Ví dụ lệnh sau chạy kiểm tra nhanh Phase 3 khi có dữ liệu và quyết định Phase 2 trên máy.
+
+~~~powershell
+& $python $entry phase3 smoke --output pilot_runs/spatial-retention-w60/smoke-inherited-01
+~~~
+
+Các lượt cũ đã khóa checksum của YOLOX từng sửa trực tiếp. Khi **thư mục đích** chứa protocol đó, launcher thông báo `Historical protocol` và dùng [bản sao source cũ](../pilot_runs/legacy-evcivil-source-0f627ca.zip) đã kiểm SHA-256 trong thư mục tạm. Bản sao chỉ chứa những file thay đổi khi chuyển sang kế thừa. Giữ tệp ZIP này cùng `pilot_runs/` khi chuyển các lượt cũ sang máy khác. Git bỏ qua thư mục đó. `sop summary` chỉ đọc số liệu và không cần tệp ZIP.
+
+Tham số `--reference` chỉ dùng để đối chiếu phase trước. Nó không chuyển lượt mới sang code cũ. Phase 2 và Phase 3 kiểm tra hash cấu hình gốc của phase cha, sau đó ghi hash code mới vào protocol riêng.
+
+### Kiểm tra sau khi cập nhật repo
+
+~~~powershell
+git diff origin/main -- yolox/ spikformer/ evcivil_dataset.py evcivil_dataset_loader.py val_det.py
+& $python -B -m unittest discover -s experiments/tests -v
+& $python $entry verify_lif2_losses
+& $python $entry verify_spatial_retention
+~~~
+
+## Tìm code, chạy và kiểm tra
+
+- [Hướng dẫn pilot 01–04](pilots/README.md) có lệnh, cấu hình, cách phục hồi và notebook dự phòng từng pilot.
+- [shared](shared/) chứa manifest W60, cách gom event thành cửa sổ, tín hiệu theo box và COCO. [run.py](run.py) chứa `STEPS`, nơi khai báo thứ tự, file chạy và đường dẫn kết quả.
+- [tests](tests/) kiểm tra cấu trúc, tham số, notebook, các phép tính và tệp SOP. Có thể chạy khi chưa tải dataset.
+- Từ bước 05 đến 07, chạy `smoke` ở thư mục riêng để thử nhanh. Với lượt chính, chạy `preflight` → `train` → `evaluate` → `report`, sau đó `pack` nếu cần sao lưu. Mỗi bước dùng thư mục kết quả riêng. Các ví dụ bên dưới dùng tên mới để tránh ghi vào lượt lịch sử.
+- Khi xem kết quả cũ, dùng `timeline` để tìm đường dẫn. Trạng thái `found` chỉ xác nhận có tệp. Dùng các lệnh `verify_*` để kiểm tra protocol và bằng chứng.
+
+~~~powershell
+& $python $entry --help
+& $python $entry phase1 --help
+& $python $entry phase2 --help
+& $python $entry phase3 --help
+& $python $entry sop --help
+& $python -B -m unittest discover -s experiments/tests -v
+~~~
+
+Các protocol cũ khóa tên, đường dẫn và hash của mã nguồn. Khi gọi một script, launcher tạo một bản sao mã nguồn tạm theo bố cục cũ để giữ nguyên kiểm tra đó. Dữ liệu và checkpoint vẫn ở `data/` và `pilot_runs/`. Dùng `run.py` khi chạy từ repo vì các module con dùng import theo bố cục đã khóa. Tên file cũ cũng được chấp nhận, ví dụ `python experiments/run.py verify_leaky_w60.py --help`.
+
+**Khi chạy từ ZIP** đã giải nén, dùng notebook đi kèm hoặc chạy trực tiếp từ thư mục `source` theo đường dẫn phẳng trong gói. Ví dụ để tái lập báo cáo Phase 2, chạy `python experiments/evcivil_encoder_loss_comparison.py report --output ../resume`. Với Phase 1, dùng `python experiments/evcivil_loss_comparison.py report --output ../resume`.
 
 ## 05 · Phase 1 · So sánh loss với Fixed E00
 
@@ -149,3 +225,33 @@ Sau khi khóa quyết định, dùng checkpoint tốt nhất theo validation c�
 Chạy lại cùng lệnh train để phục hồi ở biên epoch. Dùng `--stop-after-epoch 1` hoặc `2` với smoke để thử giữa warm-up. Chỉ đóng gói sau khi dừng tiến trình ghi. ZIP có mã nguồn phẳng, cache dẫn xuất, quyết định Phase 2 và checkpoint nên cần giữ riêng tư. Dùng tên mới cho mỗi bản sao. Sau khi giải nén, từ thư mục `source` có thể dùng `python experiments/evcivil_spatial_retention.py smoke --output ../resume` với ZIP smoke. Trên bản đầy đủ dùng train, evaluate hoặc report theo mốc đã lưu.
 
 Trên Kaggle, gắn riêng Field_dataset, Laboratory_dataset và ZIP vào [notebook dự phòng](../kaggle_src/evcivil-spatial-retention-kaggle.ipynb). Kiểm đường dẫn, số checkpoint và epoch trước khi nạp. Chỉ tiếp tục train và inference khi runtime khớp, đổi GPU cần chạy lại các nhóm ghép cặp trong một protocol mới. Có thể tính lại báo cáo đã chấm từ ZIP. Kiểm thử local không xác nhận đã chạy trên Kaggle.
+
+## 08 · Đo SOP từ Phase 3
+
+[spatial_sop.py](3_spatial_retention/sop/spatial_sop.py) mở protocol và checkpoint. [spatial_sop_tables.py](3_spatial_retention/sop/spatial_sop_tables.py) tính số liệu theo seed, theo lớp và theo nhánh. Cả ba lệnh dùng chung cách tổng hợp.
+
+| Lệnh sau `python experiments/run.py` | Khi nào dùng | Tệp đọc hoặc ghi |
+|---|---|---|
+| `sop summary` | Xem lại kết quả trên CPU | Đọc JSON của 8 nhánh × 3 seed × 2 tập. Đối chiếu CSV nếu có. |
+| `sop verify` | Kiểm tra lại BCE và EQ bằng GPU | Chạy 6 lượt inference trên validation epoch 8, đối chiếu dự đoán, firing và số đếm từng lớp nếu đã lưu. Tạo log `eq-validation-*.log`. |
+| `sop replay` | Tạo lại bảng khi thiếu tệp | Dùng lại các bản ghi hợp lệ, chạy inference cho phần thiếu. Cần dữ liệu Field nếu phải chấm lại Field. Tạo các CSV còn thiếu. |
+
+Mặc định đọc `pilot_runs/spatial-retention-w60/paired-01` và lưu riêng trong `paired-01-sop` cùng cấp. Truyền `--study` để đổi lượt. `--output` mặc định ghép hậu tố `-sop` vào tên lượt đó. Nếu tệp đã có mâu thuẫn với kết quả tính lại, lệnh dừng và giữ nguyên dữ liệu cũ.
+
+~~~powershell
+$python = '.\.venv-pilot\Scripts\python.exe'
+$entry = 'experiments/run.py'
+$study = 'pilot_runs/spatial-retention-w60/paired-01'
+& $python $entry verify_spatial_retention --completed $study
+& $python $entry sop summary --study $study
+& $python $entry sop verify --study $study
+~~~
+
+Để đo toàn bộ từ đầu, dùng thư mục đầu ra mới với `& $python $entry sop replay --study $study --output "$study-sop-new-01" --data data`. Lệnh dùng checkpoint có sẵn và không cập nhật trọng số. Sau khi giải nén bản sao Phase 3 có chứa script SOP, từ `source` dùng `python experiments/spatial_sop.py replay --study ../resume --data <duong-dan-data>` với runtime khớp protocol.
+
+- `by-seed.csv` giữ 48 dòng, gồm cả epoch và số cửa sổ của từng lượt.
+- `summary.csv` giữ 16 dòng. Mức giảm SOP bằng `100 × (1 − mean(SOP_nhánh) / mean(SOP_BCE))` trong cùng tập.
+- `layer-summary.csv` cho biết số đầu vào khác 0 và số SOP tiết kiệm so với BCE trên mỗi lớp.
+- Các script cũ trong thư mục kết quả chỉ còn là bản lưu local. Code chạy nằm trong `experiments/`.
+
+Với 192 cửa sổ validation và ba seed, BCE dùng trung bình 386,626 triệu SOP mỗi cửa sổ, EQ dùng 363,510 triệu. Firing giảm từ 3,5640% xuống 2,7778%, tương ứng giảm tương đối 22,06%. SOP ước tính của 26 lớp backbone giảm 5,98%. Trên 256 cửa sổ Field dùng lại, phép so sánh dùng checkpoint tốt nhất của từng lượt và mức giảm SOP là 2,44%. Các số này chưa đo điện năng, độ trễ hay chi phí toàn detector.
