@@ -11,7 +11,7 @@ from convergence_data import file_digest
 
 
 @torch.inference_mode()
-def measure(output, views, protocol, runtime):
+def measure(output, views, protocol, runtime, model_factory=bench.model_for):
     config = protocol["config"]
     arms = list(config["arms"])
     validation = views["fixed"][1]
@@ -20,7 +20,7 @@ def measure(output, views, protocol, runtime):
     for seed in config["seeds"]:
         models = {}
         for arm in arms:
-            model = bench.model_for(seed, "cuda")
+            model = model_factory(seed, "cuda")
             path = output / str(seed) / arm / "latest.pth"
             state = torch.load(path, map_location="cpu", weights_only=True)
             if (state["signature"][:3] != (protocol["id"], seed, arm)

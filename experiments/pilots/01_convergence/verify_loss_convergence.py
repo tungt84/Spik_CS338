@@ -8,7 +8,7 @@ from torch.nn import functional as F
 
 import evcivil_loss_convergence as bench
 from convergence_data import BinaryWindows, digest, find_domains
-from yolox.head import YOLOXHead
+from experiment_detector import ExperimentHead
 
 
 def loss_fixture():
@@ -32,7 +32,7 @@ def loss_fixture():
                     torch.testing.assert_close(grad, torch.autograd.grad(expected.sum(), z)[0])
     for classes in (1, 2):
         torch.manual_seed(123)
-        head = YOLOXHead(num_classes=classes, in_channels=(32,64,128))
+        head = ExperimentHead(num_classes=classes, in_channels=(32,64,128))
         features = [torch.rand(2, c, n, n) for c, n in [(32,8), (64,4), (128,2)]]
         labels = torch.tensor([[[0.,20,20,12,12]], [[0.,24,24,12,12]]])
         _, base = head(features, labels)

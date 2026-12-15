@@ -154,7 +154,8 @@ def source_hashes():
     paths = [Path(__file__).resolve(), bench.MANIFEST, bench.ROOT / "evcivil_dataset.py",
              bench.ROOT / "evcivil_dataset_loader.py", bench.ROOT / "val_det.py",
              bench.ROOT / "spikformer/model.py", *sorted((bench.ROOT / "yolox").glob("*.py"))]
-    for name in ("adaptive_windows", "evcivil_loss_convergence", "convergence_data", "convergence_metrics"):
+    for name in ("adaptive_windows", "evcivil_loss_convergence", "convergence_data", "convergence_metrics",
+                 "experiment_detector"):
         paths.append(bench.ROOT / "experiments" / f"{name}.py")
     return {p.relative_to(bench.ROOT).as_posix():
             hashlib.sha256(p.read_text(encoding="utf8").encode()).hexdigest() for p in paths}

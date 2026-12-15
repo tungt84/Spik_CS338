@@ -9,11 +9,11 @@ from pathlib import Path
 import h5py
 import numpy as np
 import torch
-from torch.nn import functional as F
 
 import evcivil_loss_convergence as bench
 from convergence_data import digest, file_digest, find_domains
 from evcivil_dataset import EVCivilRawEventDetectionDataset
+from experiment_detector import MatchedObjectness
 
 
 def box_regions(target):
@@ -162,13 +162,12 @@ def balanced_weights(priority):
     return weights
 
 
-class BoxObjectness(torch.nn.Module):
+class BoxObjectness(MatchedObjectness):
     """Apply priorities only after SimOTA has selected the GT for each foreground anchor."""
 
     def __init__(self, arm):
         super().__init__()
         self.arm = arm
-        self.matches = {}
         self.targets = None
         self.priorities = None
         self.positive = self.changed = 0
@@ -181,7 +180,7 @@ class BoxObjectness(torch.nn.Module):
         else:
             self.priorities = [output.new_tensor(t["priority"]) for t in self.targets]
 
-    def forward(self, logits, labels):
+    def reweight(self, logits, labels, loss):
         priority = logits.new_full((len(self.priorities), logits.numel() // len(self.priorities)), -1.)
         foreground = torch.zeros_like(priority, dtype=torch.bool)
         for image, (mask, matched) in self.matches.items():
@@ -194,7 +193,7 @@ class BoxObjectness(torch.nn.Module):
         self.positive += int(foreground.sum())
         self.changed += int((delta > 1e-6).sum())
         self.total_delta += float(delta.sum())
-        return F.binary_cross_entropy_with_logits(logits, labels, reduction="none") * weights.view_as(labels)
+        return loss * weights.view_as(labels)
 
 
 @contextmanager
@@ -203,23 +202,6 @@ def box_weighting(model, arm):
     if arm not in ("density", "retention"):
         yield None
         return
-    head = model.head
-    if head.objectness_loss is not None or "get_assignments" in vars(head):
-        raise ValueError("Expected the original YOLOX objective and assignment method")
     objective = BoxObjectness(arm)
-    original = head.get_assignments
-
-    def collect(batch_idx, *args, **kwargs):
-        result = original(batch_idx, *args, **kwargs)
-        objective.matches[batch_idx] = result[1], result[3]
-        return result
-
-    hook = model.event_encoder.register_forward_hook(objective.encode)
-    head.get_assignments = collect
-    head.objectness_loss = objective
-    try:
+    with model.head.use_objectness(objective), model.event_encoder.register_forward_hook(objective.encode):
         yield objective
-    finally:
-        hook.remove()
-        del head.get_assignments
-        head.objectness_loss = None

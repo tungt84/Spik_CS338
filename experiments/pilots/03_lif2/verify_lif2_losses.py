@@ -16,7 +16,7 @@ from evcivil_lif2_losses import ARMS, WARMUP, check_pairing
 from lif2_signals import (CenteredWindows, balanced_weights, box_weighting, fit_density,
                          load_data, retention_priority)
 from spikformer.model import LearnableLeakyEventEncoder
-from yolox.head import YOLOXHead
+from experiment_detector import ExperimentHead
 
 
 def verify_weights():
@@ -26,7 +26,7 @@ def verify_weights():
         w = balanced_weights(torch.tensor(values))
         assert w.min() >= .5 and w.max() <= 1.5 and abs(w.mean() - 1.) < 1e-6
     # Two foreground anchors on image 0 map to GT 1 then GT 0. Image 1 has no objects.
-    model = SimpleNamespace(head=YOLOXHead(num_classes=2, in_channels=(8, 16, 32)),
+    model = SimpleNamespace(head=ExperimentHead(num_classes=2, in_channels=(8, 16, 32)),
                             event_encoder=LearnableLeakyEventEncoder(78, 2))
     with box_weighting(model, "density") as obj:
         obj.targets = [{"priority": [.2, .8]}, {"priority": []}]
@@ -64,7 +64,7 @@ def verify_signals():
 def verify_head():
     """Exercise the real SimOTA path with two separated GTs and an empty second image."""
     torch.manual_seed(2026)
-    model = SimpleNamespace(head=YOLOXHead(num_classes=2, in_channels=(8, 16, 32)).eval(),
+    model = SimpleNamespace(head=ExperimentHead(num_classes=2, in_channels=(8, 16, 32)).eval(),
                             event_encoder=LearnableLeakyEventEncoder(78, 2))
     maps = [torch.randn(2, c, h, h) for c, h in ((8, 8), (16, 4), (32, 2))]
     labels = torch.zeros(2, 2, 5)

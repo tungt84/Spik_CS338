@@ -24,7 +24,7 @@ from torch.nn import functional as F
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from evcivil_dataset_loader import detection_collate_yolox_fn
-from spikformer.model import SpikformerYOLOXDetector
+from experiment_detector import ExperimentDetector, ObjectnessTransform
 from convergence_data import digest, file_digest, load_splits
 from convergence_metrics import coco_metrics, coco_payload, decode_benchmark
 
@@ -51,14 +51,13 @@ def gamma_at(arm, step):
     return float(arm == "focal")
 
 
-class Objectness(torch.nn.Module):
+class Objectness(ObjectnessTransform):
     def __init__(self):
         super().__init__()
         self.gamma = 0.0
         self.stats = None
 
-    def forward(self, logits, targets):
-        loss = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
+    def reweight(self, logits, targets, loss):
         if self.gamma:
             signed = (2 * targets - 1) * logits
             loss = loss * torch.exp(self.gamma * F.logsigmoid(-signed))
@@ -73,8 +72,8 @@ def model_for(seed, device):
     torch.manual_seed(seed)
     np.random.seed(seed)
     random.seed(seed)
-    model = SpikformerYOLOXDetector(num_classes=2, embed_dims=64, num_heads=4,
-                                    depths=1, neuron_cfg=dict(type="lif", backend="torch"))
+    model = ExperimentDetector(num_classes=2, embed_dims=64, num_heads=4,
+                               depths=1, neuron_cfg=dict(type="lif", backend="torch"))
     model.head.objectness_loss = Objectness()
     return model.to(device)
 
@@ -300,7 +299,8 @@ def main():
         torch.backends.cudnn.deterministic = True
         print(f"Verifying train/validation files under {args.data}", flush=True)
         train, val = load_splits(args.manifest, args.data)
-        sources = [Path(__file__), *Path(__file__).parent.glob("convergence_*.py"),
+        sources = [Path(__file__), Path(__file__).with_name("experiment_detector.py"),
+                   *Path(__file__).parent.glob("convergence_*.py"),
                    ROOT/"spikformer/model.py", ROOT/"evcivil_dataset.py",
                    ROOT/"evcivil_dataset_loader.py", ROOT/"val_det.py", *sorted((ROOT/"yolox").glob("*.py"))]
         protocol = dict(manifest=file_digest(args.manifest), train=1024, val=192,

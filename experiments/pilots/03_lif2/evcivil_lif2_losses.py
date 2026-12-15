@@ -19,6 +19,7 @@ import evcivil_loss_convergence as bench
 from configs.spikformer_kaggle_lifv2 import CONFIG
 from convergence_data import digest
 from evcivil_spike_efficiency import save_state, source_hashes, spike_rate, spike_sums
+from experiment_detector import ExperimentDetector
 from lif2_signals import box_weighting, fit_density, load_data
 
 
@@ -35,8 +36,8 @@ def make_model(window, seed, backend):
     neuron["backend"] = backend
     encoder = dict(window_ms=window, T=CONFIG["T"], tau_ms=CONFIG["event_tau_ms"],
                    event_weight=CONFIG["event_weight"], v_th=CONFIG["event_v_th"])
-    return bench.SpikformerYOLOXDetector(num_classes=CONFIG["num_classes"], **cfg,
-                                         neuron_cfg=neuron, event_encoder_cfg=encoder).cuda()
+    return ExperimentDetector(num_classes=CONFIG["num_classes"], **cfg,
+                              neuron_cfg=neuron, event_encoder_cfg=encoder).cuda()
 
 
 def encoder_params(model):
