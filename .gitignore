@@ -1,52 +1,50 @@
-# Ignore everything
+# Allow only project sources, documentation and selected experiment inputs.
 *
-
-# But keep gitignore itself
 !.gitignore
-
-# Keep README if needed
 !README.md
+!requirements-rocm.txt
 
-
-# Keep configs folder and everything inside it
 !configs/
 !configs/**
-
 !figs/
 !figs/**
-
 !spikformer/
 !spikformer/**
-
-
 !spikformer_plif/
 !spikformer_plif/**
-
-
 !vit/
 !vit/**
-
-
 !yolox/
 !yolox/**
-# Ignore Python cache
-__pycache__/
-**/__pycache__/
-*.py[cod]
-*$py.class
-
+!evcivil_dataset.py
 !evcivil_dataset_loader.py
-
-
+!utils.py
 !val_det.py
 
-!utils.py
+# Phase scripts, tests and the frozen W60 split.
+!experiments/
+!experiments/.gitattributes
+!experiments/**/
+!experiments/**/*.py
+!experiments/shared/evcivil_w60_manifest.json
 
-!evcivil_dataset.py
+# Historical notebooks and the five ev-CIVIL backup entry points.
 !*.ipynb
-!requirements-rocm.txt
-# Ignore datasets
+!kaggle_src/
+kaggle_src/*
+!kaggle_src/evcivil-loss-convergence-kaggle.ipynb
+!kaggle_src/evcivil-spike-efficiency-kaggle.ipynb
+!kaggle_src/evcivil-loss-comparison-kaggle.ipynb
+!kaggle_src/evcivil-encoder-loss-kaggle.ipynb
+!kaggle_src/evcivil-spatial-retention-kaggle.ipynb
+
+# Local data, run evidence and caches.
+/pilot_runs/
+/.cache/
 datasets/
 data/
 UA_DETRAC/
 imagenet/
+__pycache__/
+*.py[cod]
+*$py.class

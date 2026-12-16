@@ -11,6 +11,7 @@ We adapted and reorganised the original implementation for our detection experim
 ```text
 Spik_CS338/
 ├── configs/              # Configuration files used for experiments
+├── experiments/          # ev-CIVIL pilots, Phases 1–3 and SOP analysis
 ├── spikformer/           # Spikformer-based implementation
 ├── spikformer_plif/      # Spikformer variant with PLIF-related components
 ├── vit/                  # Vision Transformer baseline/variant
@@ -58,6 +59,17 @@ Typical items to check before running include:
 * model-specific settings.
 
 ## Running Experiments
+
+Follow the [ev-CIVIL timeline](experiments/README.md) from the [four pilots](experiments/pilots/README.md)
+through the paired loss studies, encoder selection and Phase 3 backbone SOP analysis.
+From the repository root, list the steps and locate any saved reports without starting training.
+
+```sh
+python experiments/run.py timeline
+```
+
+With the local Phase 3 results and SOP records available, `python experiments/run.py sop summary`
+shows the paired validation and Field comparisons. Run data and checkpoints stay under `pilot_runs/` outside Git.
 
 Each model variant has its own training and evaluation scripts. Please refer to the relevant folder and script for the variant you want to run:
 

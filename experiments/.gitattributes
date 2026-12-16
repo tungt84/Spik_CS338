@@ -1,0 +1,4 @@
+# Preserve the byte-level evaluator and manifest hashes used by the W60 runs.
+*.py text eol=lf
+shared/convergence_metrics.py text eol=crlf
+shared/evcivil_w60_manifest.json text eol=crlf
