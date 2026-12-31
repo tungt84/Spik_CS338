@@ -1,5 +1,10 @@
 CONFIG = {
     "dataset": "evcivil-lif2",
+    # --use-lseg selects the V3 split. Set lambda_seg=0 for the matched baseline.
+    "use_lseg": False,
+    "lambda_seg": 0.2,
+    "lseg_lr": 0.002,
+    "lseg_seed": 11027,
     "data_path": "/kaggle/working/Spik_CS338/dataset",
     "output_dir": "./logs_evcivil_det_yolox_new_window60_1",
 
@@ -32,7 +37,7 @@ CONFIG = {
     "log_every_iters": 50,
     "save_every_iters": 1000,
     "keep_last_k_iters": 3,
-    "resume": "/AIClub_NAS/WorkingSpace/Personal/chinhnm/HLLXRD/hangdv_minion/spikformer/evcivil/logs_evcivil_det_yolox_new_window60/evcivil_spikformer_lif_yolox_T16_win60.0ms_256x256_ed256_d2_lr0.0001/checkpoint_latest.pth",
+    "resume": "",  # Pass --resume with a checkpoint from the current environment.
 
     "eval_metrics_every": 1,
     "disable_eval_metrics": False,
@@ -48,7 +53,6 @@ CONFIG = {
     "sops_spike_thr": 0.0,
     "sops_include_prefix": "backbone",
     "snn_layer_topk": 20,
-
 
     # Model config
     "model_in_channels": 2,

@@ -16,6 +16,8 @@
 !vit/**
 !yolox/
 !yolox/**
+!loss_seg/
+!loss_seg/*.py
 !evcivil_dataset.py
 !evcivil_dataset_loader.py
 !utils.py

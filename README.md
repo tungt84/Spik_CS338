@@ -16,6 +16,7 @@ Spik_CS338/
 ├── spikformer_plif/      # Spikformer variant with PLIF-related components
 ├── vit/                  # Vision Transformer baseline/variant
 ├── yolox/                # YOLOX-related detection modules
+├── loss_seg/             # Reusable PyTorch segmentation loss and two-scale head
 ├── figs/                 # Figures generated from the current experimental results
 ├── requirements.txt      # Python dependencies used in this repository
 └── README.md
@@ -57,6 +58,77 @@ Typical items to check before running include:
 * number of epochs;
 * learning rate;
 * model-specific settings.
+
+## Training with Loss_seg
+
+Use [`loss_seg/`](loss_seg/README.md) independently of the detector. Import
+`SegmentationLoss` for existing logits or `SegmentationHead` for two feature maps.
+Both use PyTorch alone. The head returns raw logits and an optional loss dictionary
+in the same way that YOLOXHead returns predictions and losses.
+
+The [Spikformer trainer](spikformer/train.py) connects to this package through a
+[training adapter](spikformer/lseg.py).
+It averages the pre-pooling SPS2 and SPS3 spikes over time and predicts one foreground logit map.
+The input channels follow the backbone width. The head receives 48 channels for `embed_dims=64`
+and 192 for `embed_dims=256`. The detector and head share a single forward and backward pass.
+
+For each eligible ROI, compute BCE with logits and soft Dice loss on valid pixels only.
+Overlapping objects have separate targets. The trainer adds `lambda_seg * mean(BCE + Dice)`
+to the YOLOX loss. A batch without eligible ROIs updates only the detector.
+Validation and inference use the detector alone.
+
+### Data and controls
+
+Use Python 3.11 or later with the training dependencies. Keep the following under the same
+`--data-path` directory. These inputs are external to Git.
+
+* `Field_dataset/` and `Laboratory_dataset/` contain the original event H5 files and NPY bounding boxes.
+* `evcivil_traces_v1/sources.json` records the split used to train the mask teacher.
+* `evcivil_masks_v2/shards/` supplies the original ROI eligibility flags for training.
+* `evcivil_masks_v3/index.json`, `schema.json` and `shards/` supply the soft targets.
+
+The [event reader](evcivil_dataset.py) includes both window boundaries and preserves
+file order even when timestamps arrive out of order. Each worker caches the minimum
+and maximum timestamp per block to avoid scanning the entire recording for every window.
+
+Without `--use-lseg`, training keeps the existing random split and centered windows.
+With `--use-lseg`, the [data loader](spikformer/lseg_data.py) uses the teacher split,
+causal windows ending at the annotation timestamp and deduplicated boxes. It checks source
+hashes and joins masks by the relative label path and original row. Both runs use the
+same order, seed and last partial batch. Use `--use-lseg --lambda-seg 0` for the matched
+YOLOX baseline. Comparing against the old default would also change the data pipeline.
+
+### Commands
+
+Run these from the repository root. This small CPU check uses real data with a reduced backbone.
+
+```bash
+python spikformer/train.py --config configs/spikformer_kaggle_lifv2.py --data-path data --use-lseg --device cpu --neuron-backend torch --no-amp --workers 0 --model-embed-dims 64 --model-num-heads 4 --model-depths 1 --batch-size 1 --epochs 1 --max-train-sequences 3 --max-val-sequences 3 --max-train-samples 2 --max-val-samples 1 --output-dir pilot_runs/lseg-smoke
+```
+
+The Kaggle LIF2 configuration caps training at 8,000 samples and validation at 1,000.
+The following GPU commands remove both limits and use the configured width of 256.
+Set the same batch size for both runs to suit the GPU. This trainer uses the branch's
+learnable event encoder and starts from a fresh detector unless given a checkpoint.
+The standalone Colab experiment used a different encoder and initialization.
+
+```bash
+python spikformer/train.py --config configs/spikformer_kaggle_lifv2.py --data-path data --use-lseg --full-data --lambda-seg 0 --lseg-seed 11027 --output-dir pilot_runs/lseg
+python spikformer/train.py --config configs/spikformer_kaggle_lifv2.py --data-path data --use-lseg --full-data --lambda-seg 0.2 --lseg-seed 11027 --output-dir pilot_runs/lseg
+```
+
+The run directory includes the weight and seed. The default head learning rate is 0.002
+and can be set with `--lseg-lr`. TensorBoard logs `loss_yolo`, `loss_seg`, `seg_bce`,
+`seg_dice`, `seg_rois` and total `loss`. Validation loss measures detection only.
+
+The Kaggle LIF2 config starts fresh. To continue a run, add
+`--resume path/to/checkpoint_latest.pth` with the same batch size and sample limits.
+Lseg only uses an explicitly supplied checkpoint, even if another config sets `resume`.
+The detector stays under `model` and the auxiliary weights are under `lseg.head`.
+When starting Lseg from an ordinary detector checkpoint, the optimizer starts fresh at epoch zero.
+The paired Colab checkpoint format is separate.
+
+Run the CPU tests with generated fixtures using `python -m unittest discover -s experiments/tests -v`.
 
 ## Running Experiments
 

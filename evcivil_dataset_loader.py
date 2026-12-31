@@ -1,10 +1,22 @@
-
 import torch
+from torch.nn import functional as F
 
-from evcivil_dataset import EVCivilDetectionDataset
-from evcivil_dataset import EVCivilCumulativeDetectionDataset
-from evcivil_dataset import EVCivilCumulativeDetectionDatasetV2
-from evcivil_dataset import EVCivilRawEventDetectionDataset
+from evcivil_dataset import (
+    EVCivilCumulativeDetectionDataset,
+    EVCivilCumulativeDetectionDatasetV2,
+    EVCivilDetectionDataset,
+    EVCivilRawEventDetectionDataset,
+)
+
+__all__ = [
+    "EVCivilCumulativeDetectionDataset",
+    "EVCivilCumulativeDetectionDatasetV2",
+    "EVCivilDetectionDataset",
+    "EVCivilRawEventDetectionDataset",
+    "detection_collate_yolox_fn",
+    "segmentation_batch",
+    "xyxy_to_cxcywh",
+]
 
 
 def xyxy_to_cxcywh(boxes: torch.Tensor) -> torch.Tensor:
@@ -65,3 +77,16 @@ def detection_collate_yolox_fn(batch):
                 yolox_labels[i, :n] = y
 
     return images, targets, yolox_labels
+
+
+def segmentation_batch(targets, size, device):
+    """Build a separate ROI batch without changing the YOLOX collate contract."""
+    planes = [t["seg_planes"] for t in targets]
+    image_ids = [i for i, rois in enumerate(planes) for _ in range(len(rois))]
+    if not image_ids:
+        return None
+    native = torch.cat(planes).to(device=device, dtype=torch.float32, non_blocking=True)
+    resized = F.interpolate(native / 255, size=size, mode="area")
+    masks = resized[:, :1]
+    valid = (resized[:, 1:] > 0).float()
+    return torch.tensor(image_ids, device=device), masks, valid

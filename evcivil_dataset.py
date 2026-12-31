@@ -1,3 +1,5 @@
+import os
+import sys
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -5,9 +7,9 @@ import h5py
 import numpy as np
 import torch
 from torch.utils.data import Dataset
-import os
-from pathlib import Path
-import sys
+
+
+EVENT_BLOCK_SIZE = 65_536
 
 
 class EVCivilDetectionDataset(Dataset):
@@ -42,6 +44,8 @@ class EVCivilDetectionDataset(Dataset):
         verbose: bool = True,
         max_samples=None,
         max_sequences=None,
+        use_lseg: bool = False,
+        load_masks: bool = True,
     ):
         self.root = Path(root)
         self.split = split
@@ -63,8 +67,16 @@ class EVCivilDetectionDataset(Dataset):
         if not self.root.exists():
             raise FileNotFoundError(f"Dataset root not found: {self.root}")
 
-        self.seq_items = self._collect_sequences()
-        self.seq_items = self._split_sequences(self.seq_items)
+        self.mask_index = None
+        self._event_bounds = {}
+        self.load_masks = use_lseg and load_masks and split == "train"
+        if use_lseg:
+            from spikformer.lseg_data import MaskIndex
+
+            self.mask_index = MaskIndex(self.root, split)
+            self.seq_items = self.mask_index.sequences(use_field, use_lab)
+        else:
+            self.seq_items = self._split_sequences(self._collect_sequences())
 
         if max_sequences is not None:
             rng = np.random.RandomState(self.seed)
@@ -95,9 +107,7 @@ class EVCivilDetectionDataset(Dataset):
         if len(self.samples) == 0:
             raise RuntimeError("No detection samples found. Check dataset root and label files.")
 
-
-
-    def rglob_with_symlinks(self,root: Path, pattern: str):
+    def rglob_with_symlinks(self, root: Path, pattern: str):
         if sys.version_info >= (3, 13):
             yield from root.rglob(pattern, recurse_symlinks=True)
         else:
@@ -109,7 +119,7 @@ class EVCivilDetectionDataset(Dataset):
                         yield full_path
 
     def _collect_sequences(self) -> List[Dict]:
-        label_files = sorted(self.rglob_with_symlinks(self.root, "*_label.npy") ) #self.root.rglob("*_label.npy",recurse_symlinks=True)
+        label_files = sorted(self.rglob_with_symlinks(self.root, "*_label.npy"))
 
         items = []
         for label_path in label_files:
@@ -166,6 +176,13 @@ class EVCivilDetectionDataset(Dataset):
         samples = []
 
         for item in self.seq_items:
+            if self.mask_index is not None:
+                samples.extend(
+                    self.mask_index.samples(
+                        item, self.window_us, (self.input_h, self.input_w), self.min_boxes
+                    )
+                )
+                continue
             labels = np.load(item["label_path"], allow_pickle=True)
 
             if labels.ndim != 2 or labels.shape[1] < 6:
@@ -210,9 +227,12 @@ class EVCivilDetectionDataset(Dataset):
 
         image = self._events_to_tensor(events, sample["t0"], sample["t1"])
 
-        labels_np = np.load(sample["label_path"], allow_pickle=True)
-        mask = (labels_np[:, 0] >= sample["t0"]) & (labels_np[:, 0] <= sample["t1"])
-        active = labels_np[mask]
+        labels_np = np.load(sample["label_path"], allow_pickle=self.mask_index is None)
+        if self.mask_index is not None:
+            active = labels_np[list(sample["rows"])]
+        else:
+            mask = (labels_np[:, 0] >= sample["t0"]) & (labels_np[:, 0] <= sample["t1"])
+            active = labels_np[mask]
 
         boxes, labels = self._labels_to_target(active)
 
@@ -223,20 +243,43 @@ class EVCivilDetectionDataset(Dataset):
             "timestamp": torch.tensor([sample["timestamp"]], dtype=torch.long),
         }
 
+        if self.load_masks:
+            target["seg_planes"] = self.mask_index.planes(sample, labels_np)
         return image, target
+
+    def _event_selection(self, event_path, timestamps, t0, t1):
+        """Find the inclusive window, keeping source order for out-of-order events."""
+        # Each worker keeps only two timestamps per block, never an open H5 handle.
+        if event_path not in self._event_bounds:
+            ts = timestamps[:]
+            starts = np.arange(0, len(ts), EVENT_BLOCK_SIZE)
+            self._event_bounds[event_path] = (
+                np.minimum.reduceat(ts, starts),
+                np.maximum.reduceat(ts, starts),
+            )
+        lower, upper = self._event_bounds[event_path]
+        blocks = np.flatnonzero((lower <= t1) & (upper >= t0))
+        if not len(blocks):
+            return slice(0, 0)
+
+        start = int(blocks[0]) * EVENT_BLOCK_SIZE
+        stop = (int(blocks[-1]) + 1) * EVENT_BLOCK_SIZE
+        ts = timestamps[start:stop]
+        indices = np.flatnonzero((ts >= t0) & (ts <= t1))
+        if not len(indices):
+            return slice(0, 0)
+        if indices[-1] - indices[0] + 1 == len(indices):
+            return slice(start + indices[0], start + indices[-1] + 1)
+        return start + indices
 
     def _load_events_window(self, event_path: str, t0: int, t1: int) -> Dict[str, np.ndarray]:
         with h5py.File(event_path, "r") as f:
-            ts = f["event_timestamp"][:]
-
-            left = np.searchsorted(ts, t0, side="left")
-            right = np.searchsorted(ts, t1, side="right")
-
+            selection = self._event_selection(event_path, f["event_timestamp"], t0, t1)
             return {
-                "t": ts[left:right].astype(np.int64),
-                "x": f["x"][left:right].astype(np.float32),
-                "y": f["y"][left:right].astype(np.float32),
-                "p": f["polarity"][left:right].astype(np.int64),
+                "t": f["event_timestamp"][selection].astype(np.int64),
+                "x": f["x"][selection].astype(np.float32),
+                "y": f["y"][selection].astype(np.float32),
+                "p": f["polarity"][selection].astype(np.int64),
             }
 
     def _events_to_tensor(self, events: Dict[str, np.ndarray], t0: int, t1: int) -> torch.Tensor:
